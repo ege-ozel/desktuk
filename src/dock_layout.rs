@@ -74,9 +74,43 @@ pub fn position(work: Bounds, edge: Edge, at: (i32, i32), size: (i32, i32), gap:
     }
 }
 
+/// Put a related panel inward from its owner's rail, then clamp to usable space.
+pub fn adjacent(anchor: Bounds, work: Bounds, size: (i32, i32), edge: Edge, gap: i32) -> Bounds {
+    let (w, h) = (size.0.min(work.2 - work.0).max(1), size.1.min(work.3 - work.1).max(1));
+    let (x, y) = match edge {
+        Edge::Right => (anchor.0 - w - gap, anchor.1),
+        Edge::Left => (anchor.2 + gap, anchor.1),
+        Edge::Top => (anchor.0, anchor.3 + gap),
+        Edge::Bottom => (anchor.0, anchor.1 - h - gap),
+    };
+    let x = x.clamp(work.0, (work.2 - w).max(work.0));
+    let y = y.clamp(work.1, (work.3 - h).max(work.1));
+    (x, y, x + w, y + h)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn adjacent_catalog_opens_inward_on_all_edges_and_clamps_negative_monitors() {
+        let work = (-1920, -1080, 0, -40);
+        for (anchor, edge) in [
+            ((-76, -600, -12, -468), Edge::Right),
+            ((-1908, -600, -1844, -468), Edge::Left),
+            ((-1000, -1068, -936, -936), Edge::Top),
+            ((-1000, -184, -936, -52), Edge::Bottom),
+        ] {
+            let r = adjacent(anchor, work, (168, 200), edge, 4);
+            assert!(r.0 >= work.0 && r.1 >= work.1 && r.2 <= work.2 && r.3 <= work.3);
+            match edge {
+                Edge::Right => assert_eq!(r.2, anchor.0 - 4),
+                Edge::Left => assert_eq!(r.0, anchor.2 + 4),
+                Edge::Top => assert_eq!(r.1, anchor.3 + 4),
+                Edge::Bottom => assert_eq!(r.3, anchor.1 - 4),
+            }
+        }
+        assert_eq!(adjacent((-64, -132, 0, 0), work, (4000, 4000), Edge::Bottom, 4), work);
+    }
     #[test]
     fn detects_all_taskbar_edges_and_clamps_both_menu_modes() {
         let monitor = (-1920, -1080, 0, 0);

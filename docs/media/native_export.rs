@@ -1,6 +1,6 @@
 //! Opt-in documentation export. No windows, hooks, physical input or user configuration.
 use super::*;
-use crate::circles::{draw, geom, surface::Surface};
+use crate::circles::{circle_win::Which, draw, geom, surface::Surface};
 use std::path::Path;
 use windows_sys::Win32::System::Com::{CoInitializeEx, CoUninitialize, COINIT_APARTMENTTHREADED};
 
@@ -70,9 +70,10 @@ fn docs_native_export() {
     EXPANDED.set(true);
     // Same dimensions as dimensions(): fixed header/tools + visible rows + padding.
     let dw = expanded_width(dpi);
-    let dh = scale(HEADER_H + GAP + ACTION_SIZE + TOOLS_GAP + TOOLS_H + entries.len() as i32 * ROW_H + PAD, dpi);
+    let dh = scale(HEADER_H + GAP + ACTION_SIZE + TOOLS_GAP + TOOLS_H + crate::catalog::HEADER + entries.len() as i32 * ROW_H + PAD, dpi);
     let mut dock = Surface::new(dw, dh).expect("dock surface");
-    paint_contents(dock.dc(), win::rect(0, 0, dw, dh), dpi, &entries, entries.len(), true, false);
+    paint_contents(dock.dc(), win::rect(0, 0, dw, dh), dpi, true, false);
+    crate::catalog::paint_preview(dock.dc(), win::rect(1, list_top(dpi), dw - 1, dh - 1), dpi, &entries);
     // Offline GDI does not supply DWM's outer window clipping. Keep the rectangular
     // client border; do not invent a different rounded frame in its place.
     for pixel in dock.pixels() {

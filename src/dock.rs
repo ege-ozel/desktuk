@@ -9,7 +9,7 @@ use windows_sys::Win32::Foundation::{HWND, POINT, RECT};
 use windows_sys::Win32::Graphics::Dwm::{DwmSetWindowAttribute, DWMWA_BORDER_COLOR, DWMWA_WINDOW_CORNER_PREFERENCE};
 use windows_sys::Win32::Graphics::Gdi::{
     BeginPaint, CreateSolidBrush, DeleteObject, DrawTextW, EndPaint, FillRect, FrameRect, InvalidateRect, ScreenToClient, SelectObject,
-    SetBkMode, SetTextColor, DT_CENTER, DT_END_ELLIPSIS, DT_LEFT, DT_NOPREFIX, DT_SINGLELINE, DT_VCENTER, HFONT, PAINTSTRUCT, TRANSPARENT,
+    SetBkMode, SetTextColor, DT_LEFT, DT_NOPREFIX, DT_SINGLELINE, DT_VCENTER, HFONT, PAINTSTRUCT, TRANSPARENT,
 };
 use windows_sys::Win32::Graphics::Gdi::{ClientToScreen, GetMonitorInfoW, MonitorFromPoint, MONITORINFO, MONITOR_DEFAULTTONEAREST};
 use windows_sys::Win32::System::LibraryLoader::GetModuleHandleW;
@@ -19,7 +19,6 @@ use windows_sys::Win32::UI::HiDpi::GetDpiForWindow;
 use windows_sys::Win32::UI::Input::KeyboardAndMouse::{TrackMouseEvent, TME_LEAVE, TRACKMOUSEEVENT};
 use windows_sys::Win32::UI::WindowsAndMessaging::*;
 
-use crate::circles::circle_win::Which;
 use crate::{app, circles, dock_drag, dock_layout, win};
 
 const CLASS: &str = "DeskTuk.Dock";
@@ -72,11 +71,7 @@ struct ToolIcons {
     frame: circles::surface::Surface,
 }
 
-#[derive(Clone, Copy)]
-enum Entry {
-    All,
-    Target(Which),
-}
+use crate::catalog::Entry;
 
 #[derive(PartialEq)]
 struct VisibilityKey {
@@ -93,20 +88,17 @@ thread_local! {
     static TOP_ANCHOR: Cell<Option<i32>> = const { Cell::new(None) };
     static HEADER_HOVER: Cell<u8> = const { Cell::new(0) };
     static CONTROL_EASE: Cell<Option<HoverEase<6>>> = const { Cell::new(None) };
-    static ROW_EASE: Cell<Option<HoverEase<MAX_ROWS>>> = const { Cell::new(None) };
     static TOOL_ICONS: RefCell<Option<ToolIcons>> = const { RefCell::new(None) };
     static LOCK_FRAMES: RefCell<Option<LockFrames>> = const { RefCell::new(None) };
     static POSITION: Cell<Option<(i32,i32)>> = const { Cell::new(None) };
     static EXPANDED: Cell<bool> = const { Cell::new(true) };
     static WINDOW: Cell<HWND> = const { Cell::new(std::ptr::null_mut()) };
-    static SCROLL: Cell<usize> = const { Cell::new(0) };
     static TRACKING: Cell<bool> = const { Cell::new(false) };
     static ACTION_TARGET: Cell<Option<bool>> = const { Cell::new(None) };
     static PAINT_BUFFER: RefCell<Option<circles::surface::Surface>> = const { RefCell::new(None) };
     static ACTION_START: Cell<Option<f64>> = const { Cell::new(None) };
     static ACTION_HOVER: Cell<bool> = const { Cell::new(false) };
     static ACTION_INSIDE: Cell<bool> = const { Cell::new(false) };
-    static HOVER_ROW: Cell<isize> = const { Cell::new(-1) };
     static VISIBILITY_CACHE: RefCell<Option<(VisibilityKey, circles::surface::Surface)>> = const { RefCell::new(None) };
 }
 
@@ -115,12 +107,7 @@ fn scale(value: i32, dpi: u32) -> i32 {
 }
 
 fn rows() -> Vec<(Entry, String)> {
-    let Ok(board) = app::app().board.try_borrow() else { return Vec::new() };
-    let mut rows = Vec::with_capacity(board.circles.len() + 2);
-    rows.push((Entry::All, crate::i18n::choose("Tümü", "All").to_string()));
-    rows.push((Entry::Target(Which::Recent), crate::i18n::text("Recent").to_string()));
-    rows.extend(board.circles.iter().enumerate().map(|(i, circle)| (Entry::Target(Which::User(i)), circle.name.clone())));
-    rows
+    crate::catalog::entries()
 }
 
 fn icon_title_font(dpi: u32) -> HFONT {
@@ -157,7 +144,6 @@ fn toggle_lock(hwnd: HWND) {
     cancel_dwell(hwnd);
     ACTION_INSIDE.set(false);
     ACTION_HOVER.set(false);
-    set_row_hover(hwnd, -1, unsafe { GetDpiForWindow(hwnd) }.max(96));
     let changed = if let Ok(mut board) = app::app().board.try_borrow_mut() {
         board.dock_locked = !board.dock_locked;
         true
@@ -238,7 +224,7 @@ fn dimensions(dpi: u32, count: usize) -> (i32, i32) {
         return (side, side + scale(68, dpi));
     }
     let visible = visible_row_count(dpi, count) as i32;
-    (expanded_width(dpi), scale(HEADER_H + GAP + ACTION_SIZE + TOOLS_GAP + TOOLS_H + visible * ROW_H + PAD, dpi))
+    (expanded_width(dpi), scale(HEADER_H + GAP + ACTION_SIZE + TOOLS_GAP + TOOLS_H + crate::catalog::HEADER + visible * ROW_H + PAD, dpi))
 }
 fn mode_action(dpi: u32, expanded: bool) -> RECT {
     let size = scale(ACTION_SIZE, dpi);
@@ -271,7 +257,6 @@ fn set_expanded(hwnd: HWND, expanded: bool) {
     cancel_dwell(hwnd);
     ACTION_INSIDE.set(false);
     ACTION_HOVER.set(false);
-    set_row_hover(hwnd, -1, dpi);
     set_control_hover(hwnd, 0);
     // Resize exactly once; intermediate native sizes caused clipped/redrawn frames.
     place(hwnd);
@@ -311,21 +296,8 @@ fn set_control_hover(hwnd: HWND, next: u8) {
     CONTROL_EASE.set(Some(HoverEase { from, to: std::array::from_fn(|i| f32::from(next == i as u8 + 1)), start: now }));
     start_ui(hwnd);
 }
-fn row_weights(now: f64) -> [f32; MAX_ROWS] {
-    ROW_EASE.get().map_or_else(|| std::array::from_fn(|i| f32::from(HOVER_ROW.get() == (SCROLL.get() + i) as isize)), |a| a.value(now))
-}
-fn set_row_hover(hwnd: HWND, next: isize, _dpi: u32) {
-    if HOVER_ROW.get() == next {
-        return;
-    }
-    let now = crate::diag::since_start_ms();
-    let from = row_weights(now);
-    HOVER_ROW.set(next);
-    ROW_EASE.set(Some(HoverEase { from, to: std::array::from_fn(|i| f32::from(next == (SCROLL.get() + i) as isize)), start: now }));
-    start_ui(hwnd);
-}
 fn ui_tick(hwnd: HWND) {
-    if CONTROL_EASE.get().is_none() && ROW_EASE.get().is_none() {
+    if CONTROL_EASE.get().is_none() {
         UI_RUNNING.set(false);
         unsafe { KillTimer(hwnd, UI_TIMER) };
         return;
@@ -335,13 +307,6 @@ fn ui_tick(hwnd: HWND) {
     if let Some(a) = CONTROL_EASE.get() {
         if a.done(now) {
             CONTROL_EASE.set(None);
-        } else {
-            active = true;
-        }
-    }
-    if let Some(a) = ROW_EASE.get() {
-        if a.done(now) {
-            ROW_EASE.set(None);
         } else {
             active = true;
         }
@@ -357,16 +322,10 @@ fn ui_tick(hwnd: HWND) {
     };
 }
 
-fn row_rect(dpi: u32, index: usize) -> RECT {
-    let scroll = SCROLL.with(Cell::get);
-    let top = list_top(dpi) + index.saturating_sub(scroll) as i32 * scale(ROW_H, dpi);
-    win::rect(scale(8, dpi), top, expanded_width(dpi) - scale(PAD, dpi), top + scale(ROW_H, dpi))
-}
-
 fn visible_row_count(dpi: u32, count: usize) -> usize {
     let work = work_area();
     let row = scale(ROW_H, dpi).max(1);
-    let fixed = scale(HEADER_H + GAP + ACTION_SIZE + TOOLS_GAP + TOOLS_H + PAD, dpi);
+    let fixed = scale(HEADER_H + GAP + ACTION_SIZE + TOOLS_GAP + TOOLS_H + crate::catalog::HEADER + PAD, dpi);
     let available = (work.bottom - work.top - fixed).max(0);
     let fit = (available / row) as usize;
     count.min(MAX_ROWS).min(fit.max(1))
@@ -420,12 +379,18 @@ fn place(hwnd: HWND) {
             SWP_NOACTIVATE | SWP_SHOWWINDOW,
         )
     };
+    let dpi = unsafe { GetDpiForWindow(hwnd) }.max(96);
+    crate::catalog::mount(hwnd, EXPANDED.get(), list_top(dpi), rect.right - rect.left, rect.bottom - rect.top - list_top(dpi) - 1);
 }
 pub fn current_top_anchor() -> Option<i32> {
     TOP_ANCHOR.get()
 }
 pub fn current_edge() -> Option<dock_layout::Edge> {
-    EDGE.get()
+    EDGE.get().or_else(|| {
+        let (monitor, work) = monitor_area();
+        let at = POSITION.get().unwrap_or((work.right, work.top + (work.bottom - work.top) / 2));
+        Some(dock_layout::edge(bounds(monitor), bounds(work), at))
+    })
 }
 pub fn restore_anchor(hwnd: HWND, at: Option<(i32, i32)>, top: Option<i32>, edge: Option<dock_layout::Edge>) {
     EDGE.set(edge);
@@ -462,7 +427,6 @@ pub fn after_drag() {
     ACTION_START.set(None);
     ACTION_INSIDE.set(true);
     ACTION_HOVER.set(false);
-    HOVER_ROW.set(-1);
 }
 
 fn screen_point(hwnd: HWND, lparam: isize) -> POINT {
@@ -529,7 +493,7 @@ pub fn create() {
             WS_EX_TOOLWINDOW | WS_EX_TOPMOST | WS_EX_NOACTIVATE,
             name.as_ptr(),
             win::wide("DeskTuk").as_ptr(),
-            WS_POPUP,
+            WS_POPUP | WS_CLIPCHILDREN,
             0,
             0,
             width,
@@ -576,9 +540,7 @@ pub fn refresh() {
     WINDOW.with(|window| {
         let hwnd = window.get();
         if !hwnd.is_null() && unsafe { IsWindow(hwnd) } != 0 {
-            let count = rows().len();
-            let visible = visible_row_count(unsafe { GetDpiForWindow(hwnd) }.max(96), count);
-            SCROLL.with(|scroll| scroll.set(scroll.get().min(count.saturating_sub(visible))));
+            crate::catalog::refresh();
             place(hwnd);
             unsafe { InvalidateRect(hwnd, std::ptr::null(), 0) };
         }
@@ -914,7 +876,7 @@ unsafe fn draw_extra(dc: windows_sys::Win32::Graphics::Gdi::HDC, rect: RECT, dpi
     });
 }
 
-fn update_lock_hint(hwnd: HWND, dpi: u32, point: POINT, count: usize) {
+fn update_lock_hint(hwnd: HWND, dpi: u32, point: POINT, _count: usize) {
     use crate::hint::Tip;
     let control = control_at(dpi, point);
     let target = match control {
@@ -923,10 +885,6 @@ fn update_lock_hint(hwnd: HWND, dpi: u32, point: POINT, count: usize) {
         3..=6 => extra_rect(dpi, (control - 3) as usize)
             .map(|r| (r, [Tip::Settings, Tip::Grid, Tip::Guide, Tip::Circles][(control - 3) as usize])),
         _ if win::rect_contains(&action_rect(dpi), point) => Some((action_rect(dpi), if locked() { Tip::Locked } else { Tip::Visibility })),
-        _ if EXPANDED.get() => (SCROLL.get()..count.min(SCROLL.get() + visible_row_count(dpi, count)))
-            .map(|i| row_rect(dpi, i))
-            .find(|r| win::rect_contains(r, point))
-            .map(|r| (r, Tip::Files)),
         _ => {
             let mut rect = win::rect(0, 0, 0, 0);
             unsafe {
@@ -968,9 +926,7 @@ fn paint(hwnd: HWND) {
     }
     let hdc = buffer.as_ref().map_or(window_dc, |s| s.dc());
     let dpi = unsafe { GetDpiForWindow(hwnd) }.max(96);
-    let entries = rows();
-    let visible_count = visible_row_count(dpi, entries.len());
-    paint_contents(hdc, client, dpi, &entries, visible_count, circles::any_visible(), locked());
+    paint_contents(hdc, client, dpi, circles::any_visible(), locked());
     unsafe {
         if let Some(surface) = buffer.as_ref() {
             use windows_sys::Win32::Graphics::Gdi::{BitBlt, SRCCOPY};
@@ -983,18 +939,7 @@ fn paint(hwnd: HWND) {
 }
 
 // Shared by normal painting and the opt-in, offscreen documentation exporter.
-fn paint_contents(
-    hdc: windows_sys::Win32::Graphics::Gdi::HDC,
-    client: RECT,
-    dpi: u32,
-    entries: &[(Entry, String)],
-    visible_count: usize,
-    switch_on: bool,
-    is_locked: bool,
-) {
-    let count = entries.len();
-    let scroll = SCROLL.with(Cell::get).min(count.saturating_sub(visible_count));
-    let row_h = scale(ROW_H, dpi);
+fn paint_contents(hdc: windows_sys::Win32::Graphics::Gdi::HDC, client: RECT, dpi: u32, switch_on: bool, is_locked: bool) {
     let header_h = scale(HEADER_H, dpi);
 
     let bg = unsafe { CreateSolidBrush(BG) };
@@ -1075,31 +1020,6 @@ fn paint_contents(
             let y = list_top(dpi) - scale(6, dpi);
             FillRect(hdc, &win::rect(scale(PAD, dpi), y, client.right - scale(PAD, dpi), y + scale(1, dpi).max(1)), accent);
         }
-        SetTextColor(hdc, TEXT);
-        if EXPANDED.get() {
-            SetTextColor(hdc, SUBTEXT);
-            for visible_index in 0..visible_count.min(count.saturating_sub(scroll)) {
-                let index = scroll + visible_index;
-                let top = list_top(dpi) + visible_index as i32 * row_h;
-                let row = win::rect(scale(8, dpi), top, client.right - scale(8, dpi), top + row_h);
-                let weight = row_weights(now)[visible_index];
-                if weight > 0.0 {
-                    rounded_fill(hdc, row, mix_color(BG, ROW_HOVER, weight), scale(6, dpi));
-                }
-                let mut label = win::wide(&entries[index].1);
-                let mut label_rect = win::rect(scale(16, dpi), top, client.right - scale(24, dpi), top + row_h);
-                DrawTextW(
-                    hdc,
-                    label.as_mut_ptr(),
-                    -1,
-                    &mut label_rect,
-                    DT_LEFT | DT_VCENTER | DT_SINGLELINE | DT_NOPREFIX | DT_END_ELLIPSIS,
-                );
-                let mut arrow_rect = win::rect(row.right - scale(16, dpi), top, row.right - scale(2, dpi), top + row_h);
-                let mut chevron = [0x203a_u16, 0];
-                DrawTextW(hdc, chevron.as_mut_ptr(), -1, &mut arrow_rect, DT_CENTER | DT_VCENTER | DT_SINGLELINE);
-            }
-        }
         DeleteObject(bg);
         DeleteObject(accent);
         DeleteObject(border_brush);
@@ -1132,9 +1052,7 @@ unsafe fn click_client(hwnd: HWND, x: i32, y: i32) {
     } else if control_at(dpi, POINT { x, y }) == 5 {
         crate::settings::guide(hwnd);
     } else if control_at(dpi, POINT { x, y }) == 6 {
-        // The collapsed three-circle mark is the entry point back to DeskTuk's
-        // own main menu. Do not open the platform's unstyled contents popup here.
-        set_expanded(hwnd, true);
+        crate::catalog::toggle(hwnd, current_edge().unwrap_or(dock_layout::Edge::Right), work_area());
     } else if x >= action_left && x < action_right && y >= action_top && y < action_bottom {
         cancel_dwell(hwnd);
         if locked() {
@@ -1145,32 +1063,6 @@ unsafe fn click_client(hwnd: HWND, x: i32, y: i32) {
             finish_visibility(hwnd);
         }
         ACTION_INSIDE.set(true);
-    } else if EXPANDED.get() && y >= list_top(dpi) {
-        let entries = rows();
-        let start = list_top(dpi);
-        let visible = visible_row_count(dpi, entries.len());
-        let row_height = scale(ROW_H, dpi).max(1);
-        let offset = ((y - start).max(0) / row_height) as usize;
-        let index = SCROLL.with(Cell::get).saturating_add(offset);
-        if offset < visible && win::rect_contains(&row_rect(dpi, index), POINT { x, y }) {
-            if let Some((entry, _)) = entries.get(index).cloned() {
-                match entry {
-                    Entry::All => {
-                        let row = row_rect(dpi, index);
-                        let mut at = POINT { x: row.right, y: row.top };
-                        ClientToScreen(hwnd, &mut at);
-                        crate::hint::hide();
-                        circles::launcher::open_all(at);
-                    }
-                    Entry::Target(which) => {
-                        let row = row_rect(dpi, index);
-                        let mut at = POINT { x: row.right, y: row.top };
-                        ClientToScreen(hwnd, &mut at);
-                        circles::target_menu(which, at);
-                    }
-                }
-            }
-        }
     }
 }
 
@@ -1222,16 +1114,6 @@ unsafe extern "system" fn wndproc(hwnd: HWND, msg: u32, wparam: usize, lparam: i
                 ACTION_INSIDE.set(false);
             }
             let entries = rows();
-            let list_top = list_top(dpi);
-            let scroll = SCROLL.with(Cell::get);
-            let list_index = if EXPANDED.get() && y >= list_top {
-                Some(scroll.saturating_add(((y - list_top) / scale(ROW_H, dpi).max(1)) as usize))
-            } else {
-                None
-            };
-            let next_hover =
-                list_index.filter(|&i| i < entries.len() && i < scroll + visible_row_count(dpi, entries.len())).map_or(-1, |i| i as isize);
-            set_row_hover(hwnd, next_hover, dpi);
             update_lock_hint(hwnd, dpi, POINT { x, y }, entries.len());
             0
         }
@@ -1242,7 +1124,6 @@ unsafe extern "system" fn wndproc(hwnd: HWND, msg: u32, wparam: usize, lparam: i
             ACTION_INSIDE.set(false);
             ACTION_HOVER.set(false);
             set_control_hover(hwnd, 0);
-            set_row_hover(hwnd, -1, GetDpiForWindow(hwnd).max(96));
             0
         }
         WM_TIMER if wparam == crate::hint::TIMER => {
@@ -1288,12 +1169,8 @@ unsafe extern "system" fn wndproc(hwnd: HWND, msg: u32, wparam: usize, lparam: i
             cancel_dwell(hwnd);
             let dpi = GetDpiForWindow(hwnd).max(96);
             let point = POINT { x: win::x_lparam(lparam), y: win::y_lparam(lparam) };
-            let count = rows().len();
-            let on_row = EXPANDED.get()
-                && (SCROLL.get()..count.min(SCROLL.get() + visible_row_count(dpi, count)))
-                    .any(|i| win::rect_contains(&row_rect(dpi, i), point));
-            // Active controls/list rows keep clicks; every other client area can drag.
-            if control_at(dpi, point) == 0 && !on_row {
+            // Child catalog controls own the lower area.
+            if control_at(dpi, point) == 0 && (!EXPANDED.get() || point.y < list_top(dpi)) {
                 let r = win::window_rect(hwnd);
                 let action = action_rect(dpi);
                 dock_drag::begin(
@@ -1331,30 +1208,10 @@ unsafe extern "system" fn wndproc(hwnd: HWND, msg: u32, wparam: usize, lparam: i
             circles::dock_menu(point);
             0
         }
-        WM_MOUSEWHEEL if !EXPANDED.get() => 0,
         WM_MOUSEWHEEL => {
-            crate::hint::hide();
-            let delta = ((wparam >> 16) as i16).signum();
-            if delta == 0 {
-                return 0;
+            if EXPANDED.get() {
+                crate::catalog::scroll(wparam, lparam);
             }
-            let entries = rows();
-            let max = entries.len().saturating_sub(visible_row_count(GetDpiForWindow(hwnd).max(96), entries.len()));
-            SCROLL.with(|scroll| {
-                let next = if delta > 0 { scroll.get().saturating_sub(1) } else { (scroll.get() + 1).min(max) };
-                scroll.set(next);
-            });
-            ROW_EASE.set(None);
-            let old_hover = HOVER_ROW.replace(-1);
-            if old_hover >= 0 {
-                let rect = row_rect(GetDpiForWindow(hwnd).max(96), old_hover as usize);
-                unsafe { InvalidateRect(hwnd, &rect, 0) };
-            }
-            let list_top = list_top(GetDpiForWindow(hwnd).max(96));
-            let mut client: RECT = unsafe { std::mem::zeroed() };
-            unsafe { GetClientRect(hwnd, &mut client) };
-            let list_rect = win::rect(0, list_top, client.right, client.bottom);
-            unsafe { InvalidateRect(hwnd, &list_rect, 0) };
             0
         }
         WM_WINDOWPOSCHANGING => {
@@ -1379,11 +1236,11 @@ unsafe extern "system" fn wndproc(hwnd: HWND, msg: u32, wparam: usize, lparam: i
             0
         }
         WM_DESTROY => {
+            crate::catalog::shutdown();
             crate::hint::hide();
             KillTimer(hwnd, UI_TIMER);
             UI_RUNNING.set(false);
             CONTROL_EASE.set(None);
-            ROW_EASE.set(None);
             LOCK_FRAMES.with(|slot| slot.borrow_mut().take());
             TOOL_ICONS.with(|slot| slot.borrow_mut().take());
             cancel_dwell(hwnd);

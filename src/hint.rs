@@ -50,7 +50,10 @@ impl Tip {
                 "Choose a grid. Use Align now separately to rearrange circles.",
             ),
             Self::Guide => i18n::choose("Kısa kullanım kılavuzunu açın.", "Open the quick guide."),
-            Self::Circles => i18n::choose("Ana DeskTuk menüsünü açın.", "Open the DeskTuk main menu."),
+            Self::Circles => i18n::choose(
+                "Paneli büyütmeden arama ve çember listesini açın.",
+                "Open search and the circle list without expanding the panel.",
+            ),
             Self::Visibility => i18n::choose(
                 "Çemberleri göster / gizle. Düğmenin üzerinde bekleyin veya tıklayın.",
                 "Show / hide circles. Hover briefly over the button or click it.",

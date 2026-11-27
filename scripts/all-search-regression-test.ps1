@@ -1,4 +1,4 @@
-param([Parameter(Mandatory=$true)][string]$Exe, [string]$PreviewDir)
+param([Parameter(Mandatory=$true)][string]$Exe, [string]$PreviewDir, [ValidateSet('right','left','top','bottom')][string]$Edge='right')
 $ErrorActionPreference = 'Stop'
 $build = (Resolve-Path -LiteralPath $Exe).Path
 $tempBase = [IO.Path]::GetFullPath([IO.Path]::GetTempPath())
@@ -18,6 +18,24 @@ public static class AllSearchWin {
     [DllImport("user32.dll")] public static extern bool GetWindowRect(IntPtr h,out Rect rect);
     [DllImport("user32.dll")] public static extern uint GetDpiForWindow(IntPtr h);
     [DllImport("user32.dll")] public static extern IntPtr GetDlgItem(IntPtr h,int id);
+    [DllImport("user32.dll")] public static extern IntPtr GetParent(IntPtr h);
+    [DllImport("user32.dll")] public static extern bool IsWindowVisible(IntPtr h);
+    [DllImport("user32.dll")] public static extern bool IsWindow(IntPtr h);
+    [DllImport("user32.dll")] public static extern IntPtr GetForegroundWindow();
+    [DllImport("user32.dll",EntryPoint="SendMessageW",CharSet=CharSet.Unicode)] public static extern IntPtr ReadText(IntPtr h,uint m,IntPtr n,StringBuilder text);
+    [StructLayout(LayoutKind.Sequential)] public struct GuiInfo {
+        public uint size, flags;
+        public IntPtr active, focus, capture, menu, move, caret;
+        public Rect caretRect;
+    }
+    [DllImport("user32.dll")] public static extern bool GetGUIThreadInfo(uint thread,ref GuiInfo info);
+    public static IntPtr Focus(IntPtr h) {
+        uint pid; uint thread=GetWindowThreadProcessId(h,out pid);
+        var info=new GuiInfo(); info.size=(uint)Marshal.SizeOf(info);
+        return GetGUIThreadInfo(thread,ref info) ? info.focus : IntPtr.Zero;
+    }
+    [DllImport("user32.dll")] public static extern bool SystemParametersInfo(uint action,uint param,out Rect rect,uint flags);
+    public static Rect WorkArea() { Rect r; if (!SystemParametersInfo(0x30,0,out r,0)) throw new Exception("Missing work area"); return r; }
     [DllImport("user32.dll")] public static extern IntPtr SendMessage(IntPtr h,uint m,IntPtr w,IntPtr l);
     [DllImport("user32.dll")] public static extern bool PrintWindow(IntPtr h,IntPtr dc,uint flags);
     public static IntPtr Find(uint pid,string cls) {
@@ -62,7 +80,9 @@ function Save-Preview([IntPtr]$window,[string]$name) {
     finally { $bitmap.Dispose() }
 }
 function Open-Search([int]$row) {
-    [AllSearchWin]::Click($dock,(Scale 80),(Scale (155+28*$row)))
+    $scopeList=[AllSearchWin]::GetDlgItem($catalog,2)
+    [void][AllSearchWin]::SendMessage($scopeList,0x186,[IntPtr]$row,[IntPtr]::Zero)
+    [void][AllSearchWin]::SendMessage($scopeList,0x100,[IntPtr]13,[IntPtr]::Zero)
     Wait-Check { [AllSearchWin]::Find([uint32]$process.Id,'DeskTuk.Search') -ne [IntPtr]::Zero } "Search row $row opens"
     $window=[AllSearchWin]::Find([uint32]$process.Id,'DeskTuk.Search')
     @{Window=$window; Edit=[AllSearchWin]::GetDlgItem($window,1); List=[AllSearchWin]::GetDlgItem($window,2)}
@@ -71,7 +91,14 @@ function Check-Query($search,[string]$query,[int]$expected) {
     [void][AllSearchWin]::SendMessage($search.Edit,0xb1,[IntPtr]::Zero,[IntPtr](-1))
     [void][AllSearchWin]::SendMessage($search.Edit,0x102,[IntPtr]8,[IntPtr]1)
     foreach ($character in $query.ToCharArray()) { [void][AllSearchWin]::SendMessage($search.Edit,0x102,[IntPtr][int]$character,[IntPtr]1) }
-    Wait-Check { [AllSearchWin]::SendMessage($search.List,0x18b,[IntPtr]::Zero,[IntPtr]::Zero).ToInt64() -eq $expected } "Query '$query' returns $expected"
+    try { Wait-Check { [AllSearchWin]::SendMessage($search.List,0x18b,[IntPtr]::Zero,[IntPtr]::Zero).ToInt64() -eq $expected } "Query '$query' returns $expected" }
+    catch {
+        $actual=[AllSearchWin]::SendMessage($search.List,0x18b,[IntPtr]::Zero,[IntPtr]::Zero).ToInt64()
+        $value=New-Object Text.StringBuilder 256
+        [void][AllSearchWin]::ReadText($search.Edit,0xd,[IntPtr]256,$value)
+        Write-Host "Query diagnostics: count=$actual window=$([AllSearchWin]::IsWindow($search.Window)) edit=$([AllSearchWin]::IsWindow($search.Edit)) text='$value' focus=$([AllSearchWin]::Focus($search.Window)) foreground=$([AllSearchWin]::GetForegroundWindow())"
+        throw
+    }
 }
 function Close-Search($search) { [void][AllSearchWin]::SendMessage($search.Window,0x10,[IntPtr]::Zero,[IntPtr]::Zero) }
 try {
@@ -83,7 +110,16 @@ try {
     }
     $hashes=@($files | ForEach-Object { (Get-FileHash -LiteralPath $_).Hash })
     $cfg=Join-Path $root 'DeskTuk/desktuk.cfg'
+    $work=[AllSearchWin]::WorkArea()
+    $anchorX=[int](($work.left+$work.right)/2); $anchorY=[int](($work.top+$work.bottom)/2)
+    switch ($Edge) {
+        'right' { $anchorX=$work.right }
+        'left' { $anchorX=$work.left }
+        'top' { $anchorY=$work.top }
+        'bottom' { $anchorY=$work.bottom }
+    }
     $lines=@('host=window','ui=circles','grid=0','language=en','recent=300|200',
+        "dock_edge=$Edge","dock_pos=$anchorX|$anchorY",
         'circle=Music|500|200','group=Music|Live',"citem=Music||$($files[0])","citem=Music|Live|$($files[1])",
         'circle=Apps|700|200','group=Apps|Tools',"citem=Apps||$($files[2])","citem=Apps|Tools|$($files[3])")
     Set-Content -LiteralPath $cfg -Value ($lines -join "`n") -Encoding utf8
@@ -95,6 +131,16 @@ try {
     Wait-Check { [AllSearchWin]::Find([uint32]$process.Id,'DeskTuk.Dock') -ne [IntPtr]::Zero } 'Fixture dock opens'
     $dock=[AllSearchWin]::Find([uint32]$process.Id,'DeskTuk.Dock')
     $dpi=[AllSearchWin]::GetDpiForWindow($dock)
+    $catalog=[AllSearchWin]::GetDlgItem($dock,9)
+    if ($catalog -eq [IntPtr]::Zero) { throw 'Shared catalog child missing' }
+    $inline=@{Window=$catalog; Edit=[AllSearchWin]::GetDlgItem($catalog,1); List=[AllSearchWin]::GetDlgItem($catalog,2)}
+    [void][AllSearchWin]::SendMessage($inline.Edit,0x201,[IntPtr]1,[IntPtr]::Zero)
+    [void][AllSearchWin]::SendMessage($inline.Edit,0x202,[IntPtr]::Zero,[IntPtr]::Zero)
+    Wait-Check { [AllSearchWin]::Focus($catalog) -eq $inline.Edit } 'Expanded search field takes keyboard focus'
+    Check-Query $inline $token 4
+    Check-Query $inline ($token+'music-group.txt') 1
+    Check-Query $inline ($token+'missing') 0
+    Check-Query $inline '' 4
     Save-Preview $dock 'expanded.png'
     $all=Open-Search 0
     $allCount=[AllSearchWin]::SendMessage($all.List,0x18b,[IntPtr]::Zero,[IntPtr]::Zero).ToInt64()
@@ -132,6 +178,37 @@ try {
     $compact=[AllSearchWin]::Rectangle($dock)
     if ($compact.right-$compact.left -ne (Scale 64) -or $compact.bottom-$compact.top -ne (Scale 132)) { throw 'Compact dimensions changed' }
     Save-Preview $dock 'collapsed.png'
+    [AllSearchWin]::Click($dock,(Scale 32),(Scale 105))
+    Wait-Check { [AllSearchWin]::IsWindowVisible([AllSearchWin]::Find([uint32]$process.Id,'DeskTuk.CatalogPopup')) } 'Compact catalog opens'
+    $popup=[AllSearchWin]::Find([uint32]$process.Id,'DeskTuk.CatalogPopup')
+    Wait-Check { [AllSearchWin]::Focus($popup) -eq $inline.Edit } 'Compact popover focuses its search field'
+    if ([AllSearchWin]::GetParent($catalog) -ne $popup -or [AllSearchWin]::GetDlgItem($popup,9) -ne $catalog) { throw 'Compact menu did not reuse the same catalog instance' }
+    $stillCompact=[AllSearchWin]::Rectangle($dock)
+    if ($stillCompact.left -ne $compact.left -or $stillCompact.top -ne $compact.top -or $stillCompact.right -ne $compact.right -or $stillCompact.bottom -ne $compact.bottom) { throw 'Catalog button resized or moved the compact dock' }
+    $popRect=[AllSearchWin]::Rectangle($popup)
+    if ($popRect.left -lt $work.left -or $popRect.top -lt $work.top -or $popRect.right -gt $work.right -or $popRect.bottom -gt $work.bottom) { throw 'Catalog exceeds the work area' }
+    $directionCorrect=switch ($Edge) {
+        'right' { $popRect.right -le $compact.left }
+        'left' { $popRect.left -ge $compact.right }
+        'top' { $popRect.top -ge $compact.bottom }
+        'bottom' { $popRect.bottom -le $compact.top }
+    }
+    if (-not $directionCorrect) { throw "Incorrect catalog opening direction on $Edge edge" }
+    Check-Query $inline '' 4
+    $compactScope=Open-Search 2
+    Check-Query $compactScope $token 2
+    if (-not [AllSearchWin]::IsWindowVisible($popup)) { throw 'Scoped file menu hid its catalog owner' }
+    Close-Search $compactScope
+    Check-Query $inline $token 4
+    Check-Query $inline ($token+'apps-group.txt') 1
+    Save-Preview $popup 'compact-results.png'
+    [AllSearchWin]::Click($dock,(Scale 32),(Scale 105))
+    if ([AllSearchWin]::IsWindowVisible($popup)) { throw 'Second catalog click did not close it' }
+    [AllSearchWin]::Click($dock,($compact.right-$compact.left-(Scale 18)),(Scale 20))
+    if ([AllSearchWin]::GetParent($catalog) -ne $dock) { throw 'Expanded panel did not reclaim the same catalog' }
+    if ([AllSearchWin]::SendMessage($inline.List,0x18b,[IntPtr]::Zero,[IntPtr]::Zero).ToInt64() -ne 1) { throw 'Query did not survive catalog reparenting' }
+    Check-Query $inline '' 4
+    Write-Host "Shared instance, direct search, query retention and inward $Edge popover : PASS"
     Write-Host "Compact width=$($compact.right-$compact.left) height=$($compact.bottom-$compact.top) DPI=$dpi : PASS"
     $after=@($files | ForEach-Object { (Get-FileHash -LiteralPath $_).Hash })
     if (@(Compare-Object $hashes $after).Count -ne 0) { throw 'Referenced fixture files changed' }

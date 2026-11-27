@@ -539,12 +539,6 @@ unsafe fn track_contents(menu: HMENU, at: POINT) -> usize {
     }
 }
 
-/// File launch menu anchored to a visible dock row; leaves circle visibility alone.
-pub fn target_menu(which: Which, at: POINT) {
-    crate::hint::hide();
-    launcher::open(which.target(), at);
-}
-
 unsafe fn append_grid_items(menu: HMENU) {
     let grid = app().board.try_borrow().map(|b| b.grid).unwrap_or(0);
     for (command, size, caption) in [

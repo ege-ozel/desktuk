@@ -147,7 +147,14 @@ try {
     $circleMenuY=[Math]::Round(105*$dpi/96)
     [OpenCircleDragWin]::Mouse($dock,0x202,$side/2,$circleMenuY)
     $reopened=[OpenCircleDragWin]::Rectangle($dock)
-    if ($reopened.right-$reopened.left -ne $dockRect.right-$dockRect.left -or $reopened.bottom-$reopened.top -ne $dockRect.bottom-$dockRect.top) { throw 'Collapsed three-circle button did not reopen the DeskTuk main menu' }
+    if ($reopened.right-$reopened.left -ne $side -or $reopened.bottom-$reopened.top -ne $collapsedHeight) { throw 'Catalog button resized the compact dock' }
+    $catalogPopup=[OpenCircleDragWin]::Find([uint32]$p.Id,'DeskTuk.CatalogPopup',[int]::MinValue,0)
+    if ($catalogPopup -eq [IntPtr]::Zero -or -not [OpenCircleDragWin]::IsWindowVisible($catalogPopup)) { throw 'Compact catalog did not open' }
+    [OpenCircleDragWin]::Mouse($dock,0x202,$side/2,$circleMenuY)
+    if ([OpenCircleDragWin]::IsWindowVisible($catalogPopup)) { throw 'Compact catalog did not toggle closed' }
+    [OpenCircleDragWin]::Mouse($dock,0x202,($side-[Math]::Round(18*$dpi/96)),$arrowY)
+    $expandedAgain=[OpenCircleDragWin]::Rectangle($dock)
+    if ($expandedAgain.right-$expandedAgain.left -ne $dockRect.right-$dockRect.left -or $expandedAgain.bottom-$expandedAgain.top -ne $dockRect.bottom-$dockRect.top) { throw 'Header arrow did not expand the dock' }
     [OpenCircleDragWin]::Mouse($dock,0x202,$arrowX,$arrowY)
     $collapsed=[OpenCircleDragWin]::Rectangle($dock)
     if ($collapsed.right-$collapsed.left -ne $side -or $collapsed.bottom-$collapsed.top -ne $collapsedHeight) { throw 'Re-collapsing the main menu changed compact dock dimensions' }

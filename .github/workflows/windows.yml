@@ -49,7 +49,10 @@ jobs:
 
       - name: All search, scoped navigation and compact geometry
         shell: powershell
-        run: ./scripts/all-search-regression-test.ps1 -Exe target/release/DeskTuk.exe
+        run: |
+          foreach ($edge in @('right','left','top','bottom')) {
+            ./scripts/all-search-regression-test.ps1 -Exe target/release/DeskTuk.exe -Edge $edge
+          }
 
       - name: Tray and second-launch recovery with isolated TEMP fixtures
         shell: powershell

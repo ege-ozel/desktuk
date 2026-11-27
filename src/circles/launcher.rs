@@ -3,7 +3,7 @@ use super::surface::Surface;
 use super::view::{self, SlotRef, Target};
 use crate::{app::app, i18n, theme, win};
 use std::cell::RefCell;
-use windows_sys::Win32::Foundation::{GetLastError, ERROR_CLASS_ALREADY_EXISTS, HWND, LPARAM, LRESULT, POINT, WPARAM};
+use windows_sys::Win32::Foundation::{GetLastError, ERROR_CLASS_ALREADY_EXISTS, HWND, LPARAM, LRESULT, POINT, RECT, WPARAM};
 use windows_sys::Win32::Graphics::Gdi::*;
 use windows_sys::Win32::System::LibraryLoader::GetModuleHandleW;
 use windows_sys::Win32::UI::Controls::{DRAWITEMSTRUCT, EM_SETSEL, MEASUREITEMSTRUCT, ODS_SELECTED};
@@ -92,6 +92,9 @@ pub fn is_active() -> bool {
 fn handles() -> Option<(HWND, HWND, HWND)> {
     ACTIVE.with(|s| s.borrow().as_ref().map(|s| (s.hwnd, s.edit, s.list)))
 }
+pub fn window() -> HWND {
+    handles().map_or(std::ptr::null_mut(), |(hwnd, _, _)| hwnd)
+}
 pub fn close_ring() {
     let ring = ACTIVE.with(|s| s.borrow().as_ref().is_some_and(|s| s.target.is_none()));
     if ring {
@@ -111,17 +114,14 @@ pub fn close() {
         }
     }
 }
-pub fn open(target: Target, at: POINT) {
-    let dpi = unsafe { GetDpiForWindow(crate::dock::window()) }.max(96);
-    create(Some(SearchTarget::Circle(target)), at, "", dpi);
-}
-pub fn open_all(at: POINT) {
-    let dpi = unsafe { GetDpiForWindow(crate::dock::window()) }.max(96);
-    create(Some(SearchTarget::All), at, "", dpi);
+pub fn open_from_catalog(target: Option<Target>, owner: HWND, anchor: RECT) {
+    let dpi = unsafe { GetDpiForWindow(owner) }.max(96);
+    let target = target.map(SearchTarget::Circle).unwrap_or(SearchTarget::All);
+    create(Some(target), POINT { x: anchor.left, y: anchor.top }, "", dpi, Some((owner, anchor)));
 }
 pub fn edit_ring(at: POINT, initial: &str, dpi: u32) {
     if handles().is_none() {
-        create(None, at, initial, dpi);
+        create(None, at, initial, dpi, None);
     }
 }
 fn text(hwnd: HWND) -> String {
@@ -236,7 +236,7 @@ pub fn ring_char(value: u32) -> bool {
     }
     true
 }
-fn create(target: Option<SearchTarget>, at: POINT, initial: &str, dpi: u32) {
+fn create(target: Option<SearchTarget>, at: POINT, initial: &str, dpi: u32, origin: Option<(HWND, RECT)>) {
     close();
     crate::hint::hide();
     let sc = |v| win::scale(v, dpi);
@@ -248,7 +248,18 @@ fn create(target: Option<SearchTarget>, at: POINT, initial: &str, dpi: u32) {
             return;
         }
     }
-    let (preferred_x, preferred_y) = if target.is_some() {
+    let (preferred_x, preferred_y) = if let Some((_, anchor)) = origin {
+        let work = mi.rcWork;
+        let edge = crate::dock::current_edge().unwrap_or(crate::dock_layout::Edge::Right);
+        let rect = crate::dock_layout::adjacent(
+            (anchor.left, anchor.top, anchor.right, anchor.bottom),
+            (work.left, work.top, work.right, work.bottom),
+            (w, h),
+            edge,
+            sc(4),
+        );
+        (rect.0, rect.1)
+    } else if target.is_some() {
         let dock = win::window_rect(crate::dock::window());
         (if dock.right + w + sc(4) <= mi.rcWork.right { dock.right + sc(4) } else { dock.left - w - sc(4) }, at.y)
     } else if let Some((bounds, center, circle_d)) = super::ring::search_area() {
@@ -299,7 +310,7 @@ fn create(target: Option<SearchTarget>, at: POINT, initial: &str, dpi: u32) {
             y,
             w,
             h,
-            app().controller.get(),
+            origin.map_or(app().controller.get(), |(owner, _)| owner),
             std::ptr::null_mut(),
             instance,
             std::ptr::null(),
@@ -620,6 +631,7 @@ unsafe extern "system" fn input_proc(hwnd: HWND, msg: u32, w: WPARAM, l: LPARAM,
 unsafe extern "system" fn proc(hwnd: HWND, msg: u32, w: WPARAM, l: LPARAM) -> LRESULT {
     match msg {
         WM_ACTIVATE if w & 0xffff == WA_INACTIVE as usize => {
+            crate::catalog::focus_changed(l as HWND);
             PostMessageW(hwnd, CLOSE, 0, 0);
             0
         }

@@ -26,13 +26,13 @@ Yazmaya başlayınca gerçek bir metin kutusu açılır. Ctrl+A, Ctrl+C/X/V/Z, S
 
 ### 6. Panelden dosya açın
 
-En üstteki **Tümü** satırı, Son öğeler ve tüm çember/gruplardaki dosyaları birlikte arar. Aynı dosya bir kez listelenir. Kilitliyken de kullanılabilir.
+**Tümü** satırının üstündeki alana doğrudan yazın: Son öğeler ve tüm çember/gruplardaki dosyalar birlikte aranır, aynı dosya bir kez listelenir. Alanı temizlemek çember listesini geri getirir. Kilitliyken de kullanılabilir. Tümü veya bir çember satırını seçmek, o kapsama ait ayrı aramalı dosya listesini açar.
 
 Ayırıcının altındaki çember adına tıklayın. Üst alanda yazmak listeyi filtreler. Liste açıldığında ve sorgu değiştiğinde ilk sonuç seçilidir; aşağı ok sonraki sonuca geçer. Tek tıklama seçer; Enter veya çift tıklama açar. Tab alanla liste arasında geçer; Esc pencereyi kapatır. Liste tek kaydırma çubuğu kullanır. Gruplar ve Geri satırı da Enter veya çift tıklamayla açılır.
 
 ### 7. Paneli yerleştirin
 
-Panelin boş alanlarından sol tuşla tutup sürükleyin. Panel, monitörün çalışma alanının dört kenarı veya köşeleri boyunca kalır; ortaya bırakılamaz. Konumu kaydedilir. Sağ üstteki ok paneli tek adımda küçültür veya genişletir. Küçük panelin alttaki Çemberler düğmesi tüm çemberlere ulaşır.
+Panelin boş alanlarından sol tuşla tutup sürükleyin. Panel, monitörün çalışma alanının dört kenarı veya köşeleri boyunca kalır; ortaya bırakılamaz. Konumu kaydedilir. Sağ üstteki ok paneli tek adımda küçültür veya genişletir. Küçük panelin alttaki Çemberler düğmesi, paneli büyütmeden aynı arama ve çember listesini açar. Sağ kenarda sola, sol kenarda sağa, üstte aşağıya, altta yukarıya açılır; tekrar basmak kapatır. Arama sorgusu iki görünüm arasında korunur.
 
 ### 8. Çemberleri hizalayın
 
@@ -80,13 +80,13 @@ Scroll the wheel, or click the centre when no search is active, to change circle
 
 ### 6. Launch from the panel
 
-The top **All** row searches Recent and every circle/group together. Each file appears once. It also works while locked.
+Type directly in the field above **All** to search Recent and every circle/group together; each file appears once. Clear it to restore the circle list. It also works while locked. Choose All or a circle row to open that scope's separate searchable file list.
 
 Click a circle name below the divider. Type in the top field to filter its list. The first result is selected on opening and whenever the query changes; Down advances to the next result. Single-click selects; Enter or double-click opens. Tab switches between field and list; Escape closes the window. Results use one scrollbar. Enter or double-click also navigates groups and Back.
 
 ### 7. Place the panel
 
-Drag any blank panel area with the left button. The panel stays on one of the work area's four edges or corners; it cannot remain in the middle. Its position is saved. The top-right arrow collapses or expands it immediately. The Circles button below the compact panel gives access to all circles.
+Drag any blank panel area with the left button. The panel stays on one of the work area's four edges or corners; it cannot remain in the middle. Its position is saved. The top-right arrow collapses or expands it immediately. The compact Circles button opens the same search/circle list without enlarging the panel: left from the right edge, right from the left, below the top or above the bottom. Click again to close it. The search query survives switching between these views.
 
 ### 8. Align circles
 

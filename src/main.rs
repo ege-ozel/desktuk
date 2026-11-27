@@ -8,6 +8,7 @@ compile_error!("DeskTuk is a Windows application: build with --target x86_64-pc-
 
 mod app;
 mod autostart;
+mod catalog;
 mod circles;
 mod config;
 mod desktop_view;

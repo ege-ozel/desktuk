@@ -2118,16 +2118,21 @@ new timer, hook, allocation cache, dependency or input semantics were introduced
 This is an ordering/work reduction, not a measured displayed-FPS claim. Installed
 application remains D74; bundle delivery awaits the D76 layout clarification.
 
-### D76: Clarify and refine compact file-menu navigation
+### D76: Extract the shared searchable circle catalog into an inward popover
 
-Owner wants the compact three-circle control to open DeskTuk's small file menu
-in suitable space to its left, with an immediately available search field above
-All, and scoped file lists for circle selections. The exact separate-list versus
-same-menu layout has been asked as a two-choice clarification; no dependent UI
-change will be inferred before resolving that layout.
+Owner clarifies: extract the area below the expanded dock's divider as one shared
+component, add a real search field above All/Recent/circle rows, and search all
+existing references directly without choosing a scope. Keep the three-circle
+button: it opens this same component without expanding the dock. Right/left/top/
+bottom rails open left/right/below/above respectively, clamped to the work area.
+Selecting a circle continues opening its scoped file menu with its own search.
 
-- [ ] Resolve the menu/list layout and implement the search-first compact entry.
-- [ ] Apply the same search-first access to expanded-panel circle entries.
+- [ ] Extract the shared native search/catalog child and reuse the same instance
+  embedded in the expanded dock or reparented into the compact popover.
+- [ ] Search all files while typing; clear to restore All/Recent/circle rows.
+  Preserve scoped file menus, keyboard editing and lock availability.
+- [ ] Keep compact dimensions unchanged; implement inward four-edge placement,
+  toggle/close/focus handling and document the clarified behavior.
 - [ ] Verify native scope navigation, work-area placement, focus and compact sizing.
 - [ ] Run required checks, install the combined D75/D76 build preserving config,
   update CONTEXT.md, commit and push.
