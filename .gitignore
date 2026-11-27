@@ -17,3 +17,6 @@
 
 # Byte-identical historical root report; canonical copy lives under docs/.
 /PHASE-0-1-REPORT.md
+
+# Agent session attachments (phone photos); retained on disk, not source.
+/.codex-remote-attachments/
