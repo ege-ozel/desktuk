@@ -3,9 +3,10 @@ use crate::circles::view::{self, SlotRef};
 use crate::{app::app, circles, dock_layout::Edge, i18n, items, theme, win};
 use std::{cell::RefCell, path::PathBuf, ptr::null_mut};
 use windows_sys::Win32::Foundation::*;
+use windows_sys::Win32::Graphics::Dwm::{DwmSetWindowAttribute, DWMWA_BORDER_COLOR, DWMWA_WINDOW_CORNER_PREFERENCE};
 use windows_sys::Win32::Graphics::Gdi::*;
 use windows_sys::Win32::System::LibraryLoader::GetModuleHandleW;
-use windows_sys::Win32::UI::Controls::WM_MOUSELEAVE;
+use windows_sys::Win32::UI::Controls::{DRAWITEMSTRUCT, ODS_SELECTED, WM_MOUSELEAVE};
 use windows_sys::Win32::UI::HiDpi::GetDpiForWindow;
 use windows_sys::Win32::UI::Input::KeyboardAndMouse::*;
 use windows_sys::Win32::UI::Shell::{DefSubclassProc, SetWindowSubclass};
@@ -145,6 +146,9 @@ pub fn show() {
         if hwnd.is_null() {
             return;
         }
+        let corner = 2i32; // round
+        DwmSetWindowAttribute(hwnd, DWMWA_WINDOW_CORNER_PREFERENCE as u32, (&corner as *const i32).cast(), 4);
+        DwmSetWindowAttribute(hwnd, DWMWA_BORDER_COLOR as u32, (&theme::BORDER as *const u32).cast(), 4);
         let dpi = GetDpiForWindow(hwnd).max(96);
         let font = theme::font(dpi, false, 105);
         let child = |class: &str, style: u32, id: usize| {
@@ -169,7 +173,10 @@ pub fn show() {
             control
         };
         let (edit, list) = if classic {
-            (child("EDIT", ES_AUTOHSCROLL as u32, 1), child("LISTBOX", WS_VSCROLL | LBS_NOTIFY as u32 | LBS_NOINTEGRALHEIGHT as u32, 2))
+            (
+                child("EDIT", ES_AUTOHSCROLL as u32, 1),
+                child("LISTBOX", WS_VSCROLL | (LBS_NOTIFY | LBS_NOINTEGRALHEIGHT | LBS_OWNERDRAWFIXED | LBS_HASSTRINGS) as u32, 2),
+            )
         } else {
             (null_mut(), null_mut())
         };
@@ -193,6 +200,7 @@ pub fn show() {
             })
         });
         if classic {
+            SendMessageW(list, LB_SETITEMHEIGHT, 0, win::scale(36, dpi) as isize);
             SendMessageW(edit, 0x1501, 1, win::wide(i18n::choose("Dosyaları ara", "Search files")).as_ptr() as isize);
         }
         crate::host::exclude_from_peek(hwnd);
@@ -201,12 +209,17 @@ pub fn show() {
     }
 }
 
+/// Icons in the strip at once. The wheel and the arrow keys reach the rest.
+const SHOWN: usize = 16;
+
 fn layout(work: RECT, edge: Edge, count: usize, dpi: u32) -> (RECT, usize, bool) {
     let scale = |v| win::scale(v, dpi);
+    let gap = if work.right - work.left > scale(400) && work.bottom - work.top > scale(300) { scale(10) } else { 0 };
+    let work = win::rect(work.left + gap, work.top + gap, work.right - gap, work.bottom - gap);
     let vertical = matches!(edge, Edge::Left | Edge::Right);
     let (width, height) = (work.right - work.left, work.bottom - work.top);
     let length = if vertical { height } else { width };
-    let cells = count.max(1).min(((length - scale(16)) / scale(68)).max(1) as usize);
+    let cells = count.clamp(1, SHOWN).min(((length - scale(16)) / scale(68)).max(1) as usize);
     let span = (cells as i32 * scale(68) + scale(16)).min(length);
     let (w, h) = if vertical { (scale(152).min(width), span) } else { (span.max(scale(240)).min(width), scale(112).min(height)) };
     let x = match edge {
@@ -238,7 +251,12 @@ fn place() {
     } else {
         let w = scale(480).min(work.right - work.left);
         let h = scale(440).min(work.bottom - work.top);
-        (win::rect(work.right - w, work.top, work.right, work.top + h), 1, false)
+        let gap = scale(10);
+        (
+            win::rect((work.right - w - gap).max(work.left), work.top + gap, work.right - gap, (work.top + gap + h).min(work.bottom)),
+            1,
+            false,
+        )
     };
     ACTIVE.with(|s| {
         if let Some(v) = s.borrow_mut().as_mut() {
@@ -276,6 +294,8 @@ pub fn refresh() {
         load_visible();
     } else if changed {
         filter();
+        let paths = ACTIVE.with(|s| s.borrow().as_ref().map_or(Vec::new(), |v| v.entries.iter().map(|x| x.path.clone()).collect()));
+        items::spawn_loader(app().controller.get(), paths);
     }
 }
 
@@ -298,7 +318,7 @@ pub fn icons(metas: Vec<(PathBuf, items::Meta, items::LoadedIcon)>) {
                 item.set_icon(icon);
             }
         }
-        Some(v.hwnd)
+        Some(if v.list.is_null() { v.hwnd } else { v.list })
     });
     if let Some(hwnd) = hwnd {
         unsafe {
@@ -385,7 +405,12 @@ fn paint(hwnd: HWND) {
             for (offset, item) in v.entries.iter().skip(v.first).take(v.cells).enumerate() {
                 let center = start + offset as i32 * scale(68) + scale(34);
                 let selected = v.hover == Some(v.first + offset);
-                let size = scale(if selected { 64 } else { 44 });
+                // The neighbours grow a little too, so the strip swells around the pointer.
+                let size = scale(match v.hover.map(|h| h.abs_diff(v.first + offset)) {
+                    Some(0) => 64,
+                    Some(1) => 54,
+                    _ => 44,
+                });
                 let (cx, cy) = match edge {
                     Edge::Left => (scale(38), center),
                     Edge::Right => (rect.right - scale(38), center),
@@ -394,16 +419,18 @@ fn paint(hwnd: HWND) {
                 };
                 let icon = item.cached_icon();
                 if icon.is_null() {
-                    let mut box_rect = win::rect(cx - size / 2, cy - size / 2, cx + size / 2, cy + size / 2);
-                    let mut name = win::wide(item.name.chars().next().unwrap_or('?').to_string());
-                    DrawTextW(dc, name.as_mut_ptr(), -1, &mut box_rect, DT_SINGLELINE | DT_VCENTER | DT_CENTER | DT_NOPREFIX);
+                    let half = size / 2 - scale(4);
+                    SetDCBrushColor(dc, theme::RAISED);
+                    let shape = CreateRoundRectRgn(cx - half, cy - half, cx + half, cy + half, scale(12), scale(12));
+                    FillRgn(dc, shape, brush);
+                    DeleteObject(shape);
                 } else {
                     DrawIconEx(dc, cx - size / 2, cy - size / 2, icon, size, size, 0, null_mut(), DI_NORMAL);
                 }
                 if selected {
                     let area = match edge {
-                        Edge::Top => win::rect(4, scale(76), rect.right - 4, rect.bottom),
-                        Edge::Bottom => win::rect(4, 0, rect.right - 4, scale(36)),
+                        Edge::Top => name_area(cx, scale(76), rect.bottom, rect.right, scale(150)),
+                        Edge::Bottom => name_area(cx, 0, scale(36), rect.right, scale(150)),
                         Edge::Left => win::rect(scale(76), cy - scale(30), rect.right, cy + scale(30)),
                         Edge::Right => win::rect(0, cy - scale(30), rect.right - scale(76), cy + scale(30)),
                     };
@@ -420,6 +447,44 @@ fn paint(hwnd: HWND) {
             SelectObject(dc, old);
         });
         EndPaint(hwnd, &ps);
+    }
+}
+
+/// The file name sits over its icon and stays inside the strip.
+fn name_area(center: i32, top: i32, bottom: i32, width: i32, half: i32) -> RECT {
+    let left = (center - half).min(width - 2 * half - 4).max(4);
+    win::rect(left, top, (left + 2 * half).min(width - 4), bottom)
+}
+
+/// One row of the Classic list: icon, name, folder.
+fn draw_row(row: &DRAWITEMSTRUCT) {
+    unsafe {
+        let (dc, r) = (row.hDC, row.rcItem);
+        let brush = GetStockObject(DC_BRUSH);
+        SetDCBrushColor(dc, if row.itemState & ODS_SELECTED != 0 { theme::RAISED } else { theme::BG });
+        FillRect(dc, &r, brush);
+        SetBkMode(dc, TRANSPARENT as i32);
+        ACTIVE.with(|state| {
+            let state = state.borrow();
+            let Some(v) = state.as_ref() else { return };
+            let Some(item) = v.matches.get(row.itemID as usize).and_then(|path| v.entries.iter().find(|x| &x.path == path)) else { return };
+            let height = r.bottom - r.top;
+            let size = height * 7 / 10;
+            let edge = (height - size) / 2;
+            let icon = item.cached_icon();
+            if !icon.is_null() {
+                DrawIconEx(dc, r.left + edge, r.top + edge, icon, size, size, 0, null_mut(), DI_NORMAL);
+            }
+            let left = r.left + height + edge;
+            let split = left + (r.right - left) * 7 / 10;
+            let flags = DT_SINGLELINE | DT_VCENTER | DT_END_ELLIPSIS | DT_NOPREFIX;
+            SetTextColor(dc, theme::TEXT);
+            let mut name = win::wide(&item.name);
+            DrawTextW(dc, name.as_mut_ptr(), -1, &mut win::rect(left, r.top, split - edge, r.bottom), flags);
+            SetTextColor(dc, theme::MUTED);
+            let mut folder = win::wide(item.path.parent().and_then(|x| x.file_name()).unwrap_or_default());
+            DrawTextW(dc, folder.as_mut_ptr(), -1, &mut win::rect(split, r.top, r.right - edge, r.bottom), flags | DT_RIGHT);
+        });
     }
 }
 
@@ -519,6 +584,17 @@ unsafe extern "system" fn keyboard(hwnd: HWND, msg: u32, w: WPARAM, l: LPARAM, _
 unsafe extern "system" fn proc(hwnd: HWND, msg: u32, w: WPARAM, l: LPARAM) -> LRESULT {
     match msg {
         WM_PAINT => paint(hwnd),
+        WM_DRAWITEM => {
+            draw_row(&*(l as *const DRAWITEMSTRUCT));
+            return 1;
+        }
+        WM_CTLCOLOREDIT | WM_CTLCOLORLISTBOX => {
+            let color = if msg == WM_CTLCOLOREDIT { theme::SURFACE } else { theme::BG };
+            SetTextColor(w as HDC, theme::TEXT);
+            SetBkColor(w as HDC, color);
+            SetDCBrushColor(w as HDC, color);
+            return GetStockObject(DC_BRUSH) as LRESULT;
+        }
         WM_DISPLAYCHANGE | WM_DPICHANGED => place(),
         WM_CONTEXTMENU => {
             let mut point = POINT { x: win::x_lparam(l), y: win::y_lparam(l) };
