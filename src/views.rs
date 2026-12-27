@@ -68,6 +68,8 @@ struct State {
     edit: HWND,
     list: HWND,
     font: HFONT,
+    dpi: u32,
+    wheel: i32,
     entries: Vec<items::Item>,
     matches: Vec<PathBuf>,
     first: usize,
@@ -191,6 +193,8 @@ pub fn show() {
                 edit,
                 list,
                 font,
+                dpi,
+                wheel: 0,
                 entries: Vec::new(),
                 matches: Vec::new(),
                 first: 0,
@@ -235,6 +239,35 @@ fn layout(work: RECT, edge: Edge, count: usize, dpi: u32) -> (RECT, usize, bool)
     (win::rect(x, y, x + w, y + h), cells, vertical)
 }
 
+/// Text and rows follow a change of display scaling while the view is open.
+fn rescale(dpi: u32) {
+    let changed = ACTIVE.with(|s| {
+        let mut state = s.borrow_mut();
+        let v = state.as_mut().filter(|v| v.dpi != dpi)?;
+        v.dpi = dpi;
+        let font = theme::font(dpi, false, 105);
+        Some((std::mem::replace(&mut v.font, font), font, v.edit, v.list))
+    });
+    let Some((old, font, edit, list)) = changed else { return };
+    unsafe {
+        for control in [edit, list].into_iter().filter(|c| !c.is_null()) {
+            SendMessageW(control, WM_SETFONT, font as usize, 1);
+        }
+        if !list.is_null() {
+            SendMessageW(list, LB_SETITEMHEIGHT, 0, win::scale(36, dpi) as isize);
+        }
+        DeleteObject(old);
+    }
+}
+
+/// Whole notches in a wheel message. Touchpads send many small parts of one.
+fn notches(rest: &mut i32, delta: i32) -> isize {
+    *rest = if *rest != 0 && (*rest > 0) != (delta > 0) { delta } else { *rest + delta };
+    let whole = *rest / WHEEL_DELTA as i32;
+    *rest %= WHEEL_DELTA as i32;
+    whole as isize
+}
+
 fn place() {
     let Some((hwnd, edit, list)) = handles() else { return };
     let dpi = unsafe { GetDpiForWindow(hwnd) }.max(96);
@@ -242,6 +275,7 @@ fn place() {
     if unsafe { GetMonitorInfoW(MonitorFromWindow(hwnd, MONITOR_DEFAULTTONEAREST), &mut monitor) } == 0 {
         return;
     }
+    rescale(dpi);
     let work = monitor.rcWork;
     let scale = |v| win::scale(v, dpi);
     let edge = app().board.borrow().shelf_edge;
@@ -620,7 +654,13 @@ unsafe extern "system" fn proc(hwnd: HWND, msg: u32, w: WPARAM, l: LPARAM) -> LR
             hover(hwnd, Some(POINT { x: win::x_lparam(l), y: win::y_lparam(l) }));
             open_selected();
         }
-        WM_MOUSEWHEEL if current() == View::Dock => step(hwnd, if (w >> 16) as i16 > 0 { -1 } else { 1 }, true),
+        WM_MOUSEWHEEL if current() == View::Dock => {
+            let delta = (w >> 16) as i16 as i32;
+            let moved = ACTIVE.with(|s| s.borrow_mut().as_mut().map_or(0, |v| notches(&mut v.wheel, delta)));
+            if moved != 0 {
+                step(hwnd, -moved, true);
+            }
+        }
         WM_KEYDOWN if matches!(w as u16, VK_LEFT | VK_UP | VK_RIGHT | VK_DOWN) => {
             step(hwnd, if matches!(w as u16, VK_LEFT | VK_UP) { -1 } else { 1 }, false)
         }
@@ -641,6 +681,13 @@ fn dock_fits_each_work_area_and_scrolls_large_collections() {
         assert!(rect.left >= work.left && rect.right <= work.right && rect.top >= work.top && rect.bottom <= work.bottom);
         assert!(cells > 0 && cells < 500);
     }
+}
+
+#[test]
+fn touchpad_scroll_adds_up_to_whole_notches() {
+    let mut rest = 0;
+    let moved: Vec<_> = [30, 30, 30, 30, 30, -30, -90, 240].into_iter().map(|d| notches(&mut rest, d)).collect();
+    assert_eq!(moved, [0, 0, 0, 1, 0, 0, -1, 2]);
 }
 
 #[test]

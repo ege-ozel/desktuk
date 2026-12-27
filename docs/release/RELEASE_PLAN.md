@@ -6,7 +6,7 @@
 
 ## Candidate evidence
 
-Windows x64 MSVC release build, formatting and Clippy with warnings denied passed. The sandbox suite passed 90 tests. Three existing opt-in tests were ignored. The three benchmark tests ran separately and passed. The orchestrator must run the registry test outside the sandbox.
+Windows x64 MSVC release build, formatting and Clippy with warnings denied passed. The suite passed 93 tests. Three existing opt-in tests were ignored. The three benchmark tests ran separately and passed. The orchestrator must run the registry test outside the sandbox.
 
 Fast Find indexes names and paths in memory. The measurements below use 192 calls per dataset, including successive prefixes and misses. Build time excludes synthetic file creation. Memory is the process private-byte increase over the pre-index baseline. Search timings cover ranking and returning up to 100 results, excluding window creation, rendering and the Windows message queue.
 
@@ -15,6 +15,8 @@ Fast Find indexes names and paths in memory. The measurements below use 192 call
 | Generated tree | 100,100 | 138 ms | 31.9 MiB | 0.96 ms | 3.88 ms | 34.08 ms |
 | Six real folders, read-only | 28,971 | 364 ms | 10.3 MiB | 0.51 ms | 1.75 ms | No change observed |
 | In-memory stress | 200,000 | 121 ms | 44.9 MiB | 1.52 ms | 7.96 ms | No filesystem |
+
+A folder that disappears, or is not there when DeskTuk starts, leaves the results and returns within about two seconds of coming back. An automated test covers this with a deleted and recreated folder. Real drives still need a check: an added folder on a USB drive is held open, so Windows may refuse "Safely remove" while DeskTuk runs.
 
 The generated file timing includes creation, notification, index update and a search confirming the new path. The real scan watched all six roots. It never wrote a probe or printed names. The complete benchmark took 21.28 seconds. Repeat with realistic mixed names, populated recent history, uncached folders and a busy machine.
 

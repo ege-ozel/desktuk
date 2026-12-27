@@ -55,6 +55,12 @@ pub(crate) fn fold(value: &str) -> String {
         .collect()
 }
 
+/// A watched folder that is there and is neither hidden nor reached through a link.
+fn usable(root: &Path) -> bool {
+    let linked = |p: &Path| std::fs::symlink_metadata(p).is_ok_and(|m| m.file_attributes() & FILE_ATTRIBUTE_REPARSE_POINT != 0);
+    std::fs::symlink_metadata(root).is_ok_and(|m| m.is_dir() && allowed(root, m.file_attributes())) && !root.ancestors().any(linked)
+}
+
 fn allowed(path: &Path, attrs: u32) -> bool {
     if attrs & (FILE_ATTRIBUTE_HIDDEN | FILE_ATTRIBUTE_SYSTEM | FILE_ATTRIBUTE_REPARSE_POINT) != 0 {
         return false;
@@ -139,7 +145,9 @@ impl Index {
     fn update(&mut self, root: &Path, changed: &[PathBuf], stop: &changes::Stop) {
         if changed.is_empty() {
             self.entries.retain(|e| !e.path.starts_with(root));
-            self.scan(root, stop);
+            if usable(root) {
+                self.scan(root, stop);
+            }
             return;
         }
         // A directory move can also report descendants. Reconcile each subtree once.
@@ -326,15 +334,15 @@ fn run(
         if stop.cancelled() {
             return;
         }
-        if root.ancestors().any(|p| std::fs::symlink_metadata(p).is_ok_and(|m| m.file_attributes() & FILE_ATTRIBUTE_REPARSE_POINT != 0)) {
-            continue;
-        }
-        let Ok(meta) = std::fs::symlink_metadata(&root) else { continue };
-        if !meta.is_dir() || !allowed(&root, meta.file_attributes()) {
+        // A folder on a drive that is not connected yet joins when the watcher finds it.
+        if root.exists() && !usable(&root) {
             continue;
         }
         if changes::watch(root.clone(), send.clone(), stop.clone()) {
             watched.insert(root.clone());
+        }
+        if !usable(&root) {
+            continue;
         }
         index.scan(&root, &stop);
     }
@@ -497,7 +505,7 @@ mod tests {
     fn paths_and_folder_scope() {
         let mut idx = Index::default();
         idx.add(PathBuf::from(r"C:\Work\Music\song.wav"), 0);
-        idx.add(PathBuf::from(r"C:\Work\Musiclbum\song.wav"), 0);
+        idx.add(PathBuf::from(r"C:\Work\Music album\song.wav"), 0);
         assert_eq!(idx.search("music/song", None).len(), 1);
         assert_eq!(idx.search("song", Some(Path::new(r"C:\Work\Music"))).len(), 1);
         assert_eq!(idx.search("song", Some(Path::new(r"C:\Other"))).len(), 0);
@@ -539,6 +547,34 @@ mod tests {
         stop.cancel();
         std::fs::remove_dir(new).unwrap();
         std::fs::remove_dir(root).unwrap();
+    }
+
+    #[test]
+    fn folder_that_goes_away_is_dropped_and_found_again() {
+        let root = std::env::temp_dir().join(format!("find-return-{}", std::process::id()));
+        let file = root.join("song.txt");
+        let stop = changes::Stop::default();
+        let (send, rx) = mpsc::channel();
+        // Not there yet, like a drive that is plugged in after DeskTuk starts.
+        assert!(changes::watch(root.clone(), send, stop.clone()));
+        let mut index = Index::default();
+        let limit = std::time::Instant::now() + Duration::from_secs(20);
+        let until = |index: &mut Index, count: usize| {
+            while index.search("song", None).len() != count {
+                let left = limit.saturating_duration_since(std::time::Instant::now());
+                let Ok(Request::Changed(base, paths)) = rx.recv_timeout(left) else { panic!("still waiting for {count}") };
+                index.update(&base, &paths, &stop);
+            }
+        };
+        for _ in 0..2 {
+            std::fs::create_dir(&root).unwrap();
+            std::fs::File::create_new(&file).unwrap();
+            until(&mut index, 1);
+            std::fs::remove_file(&file).unwrap();
+            std::fs::remove_dir(&root).unwrap();
+            until(&mut index, 0);
+        }
+        stop.cancel();
     }
 
     #[test]
