@@ -16,6 +16,7 @@ mod diag;
 mod dock;
 mod dock_drag;
 mod dock_layout;
+mod find;
 mod hint;
 mod host;
 mod i18n;
@@ -27,6 +28,7 @@ mod shell;
 mod shell_menu;
 mod theme;
 mod tray;
+mod views;
 mod watch;
 mod win;
 

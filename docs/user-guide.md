@@ -4,6 +4,18 @@
 
 ## Türkçe
 
+### Hızlı başlangıç
+
+İlk açılışta DeskTuk doğrudan Çemberler görünümünü gösterir. Türkçe Windows'ta Türkçe, diğer sistemlerde İngilizce başlar. **Ayarlar** menüsünden dili ve kullanım ipuçlarını değiştirebilirsiniz. Sol üstteki kilit, çemberlerin üzerine gelince açılmasını durdurur.
+
+**Ctrl+Alt+F** ile Hızlı bul'u açın. Kısayol kullanılamıyorsa sağ tıklayıp **Hızlı bul** seçeneğini kullanın. **Ayarlar** içinde F2 ile Ctrl+Alt+F, J, K ve Boşluk seçenekleri arasında geçiş yapın. F3 ile klasör ekleyin, F4 ile son eklenen klasörü aramadan çıkarın. Dosyalar yerinde kalır.
+
+Masaüstü, Belgeler, İndirilenler, Resimler, Müzik, Videolar ve eklediğiniz klasörler arka planda taranır. İlk tarama sırasında sonuçlar için biraz bekleyin. Gizli ve sistem öğeleri, önbellekler, .git, node_modules ve bağlantı noktaları atlanır. Dizin bellekte tutulur. Dosya adı veya yol yazın. Örneğin *izmir* ve *İzmir* aynı sonuçları verir. Son açılan eşleşmeler üstte görünür. En fazla 100 sonuç gösterilir.
+
+Yukarı ve aşağı oklarla seçin. Enter açar, Ctrl+Enter Explorer'da gösterir. Sağ ok seçili klasöre girer, sol ok üst klasöre döner. Esc kapatır.
+
+**Görünüm** menüsü veya Ayarlar'da F5 ile Çemberler, Simge çubuğu ve Klasik arasında geçiş yapın. Tüm görünümler aynı Son öğeleri ve çemberlerdeki dosyaları kullanır. F6 ile simge çubuğunun kenarını seçin. Simgenin üzerine gelince büyür ve adı görünür. Tekerlekle veya oklarla ilerleyin, Enter ile açın. Klasik görünümde listeyi süzmek için yazın. Esc ile gizlediğiniz görünümü sistem tepsisinden geri açın.
+
 ### 1. Çemberleri kullanın
 
 Çemberin üzerine gelerek içeriğini görün. Dosya simgesine tıklayarak açın. Çemberler dosyaların yollarını saklar; gerçek dosyaları taşımaz. Explorer'dan bir çembere dosya veya kısayol bırakabilirsiniz.
@@ -57,6 +69,18 @@ Panelin sağ tık menüsündeki Çemberler bölümünden de dosya açabilirsiniz
 [English guide ↓](#english) · [Başa dön / Back to top ↑](#desktuk-kullanım-kılavuzu--quick-guide)
 
 ## English
+
+### Quick start
+
+DeskTuk opens directly in Circles. It uses Turkish on Turkish Windows and English elsewhere. Change the language or enable usage tips in **Settings**.
+
+Press **Ctrl+Alt+F** for Fast Find. If the shortcut is unavailable, right-click and choose **Fast Find**. In Settings, F2 cycles through Ctrl+Alt with F, J, K or Space. F3 adds a folder and F4 removes the last added folder from search. Your files stay in place.
+
+DeskTuk builds an in-memory index of Desktop, Documents, Downloads, Pictures, Music, Videos and your added folders in the background. Allow a moment for the first scan. It skips hidden and system entries, caches, .git, node_modules and junctions. Type a name or path. For example, *izmir* also matches *İzmir*. Recently opened matches rise to the top. The list shows up to 100 results.
+
+Use Up and Down to select. Enter opens the item. Ctrl+Enter shows it in Explorer. Right enters a selected folder and Left goes up. Esc closes the search.
+
+Choose **View** from the right-click menu or press F5 in Settings to cycle through Circles, Dock and Classic. Each view uses the same Recent and circle items. F6 changes the Dock edge. Hover to enlarge an icon and see its name. Scroll or use arrow keys to browse, then press Enter to open. In Classic, type to filter the list. Use the tray icon to restore a view hidden with Esc.
 
 ### 1. Use your circles
 

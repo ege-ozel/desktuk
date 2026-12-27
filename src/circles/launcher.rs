@@ -70,6 +70,7 @@ impl FrameCorners {
 enum SearchTarget {
     Circle(Target),
     All,
+    Find,
 }
 
 struct State {
@@ -84,6 +85,8 @@ struct State {
     base: Vec<SlotRef>,
     source: Vec<SlotRef>,
     matches: Vec<SlotRef>,
+    folder: Option<std::path::PathBuf>,
+    directories: Vec<std::path::PathBuf>,
 }
 thread_local! { static ACTIVE: RefCell<Option<State>> = const { RefCell::new(None) }; }
 pub fn is_active() -> bool {
@@ -104,6 +107,9 @@ pub fn close_ring() {
 pub fn close() {
     let state = ACTIVE.with(|s| s.borrow_mut().take());
     if let Some(s) = state {
+        if matches!(s.target, Some(SearchTarget::Find)) {
+            crate::find::clear();
+        }
         unsafe {
             DestroyWindow(s.hwnd);
             DeleteObject(s.font);
@@ -114,6 +120,43 @@ pub fn close() {
         }
     }
 }
+pub fn open_find() {
+    let mut point = POINT { x: 0, y: 0 };
+    unsafe {
+        GetCursorPos(&mut point);
+    }
+    let monitor = unsafe { MonitorFromPoint(point, MONITOR_DEFAULTTONEAREST) };
+    let mut dpi = 96;
+    let mut y = 96;
+    unsafe {
+        windows_sys::Win32::UI::HiDpi::GetDpiForMonitor(monitor, windows_sys::Win32::UI::HiDpi::MDT_EFFECTIVE_DPI, &mut dpi, &mut y);
+    }
+    super::ring::close_now();
+    create(Some(SearchTarget::Find), point, "", dpi.max(96), None);
+}
+
+pub fn find_ready() {
+    let Some(results) = crate::find::take() else { return };
+    let active = ACTIVE.with(|s| {
+        let mut state = s.borrow_mut();
+        let Some(s) = state.as_mut().filter(|s| matches!(s.target, Some(SearchTarget::Find))) else { return false };
+        s.directories.clear();
+        s.matches = results
+            .into_iter()
+            .map(|(path, dir)| {
+                if dir {
+                    s.directories.push(path.clone());
+                }
+                SlotRef::Item(path)
+            })
+            .collect();
+        true
+    });
+    if active {
+        render();
+    }
+}
+
 pub fn open_from_catalog(target: Option<Target>, owner: HWND, anchor: RECT) {
     let dpi = unsafe { GetDpiForWindow(owner) }.max(96);
     let target = target.map(SearchTarget::Circle).unwrap_or(SearchTarget::All);
@@ -134,6 +177,7 @@ fn text(hwnd: HWND) -> String {
 }
 fn refs(target: SearchTarget) -> Vec<SlotRef> {
     match target {
+        SearchTarget::Find => Vec::new(),
         SearchTarget::All => {
             let recent = super::recent_paths();
             app().board.try_borrow().map(|b| view::all_refs(&b, &recent)).unwrap_or_default()
@@ -144,7 +188,7 @@ fn refs(target: SearchTarget) -> Vec<SlotRef> {
 }
 fn candidates(target: SearchTarget, base: &[SlotRef]) -> Vec<SlotRef> {
     match target {
-        SearchTarget::All => base.to_vec(),
+        SearchTarget::Find | SearchTarget::All => base.to_vec(),
         SearchTarget::Circle(target) => {
             app().board.try_borrow().map(|b| view::search_candidates(&b, target, base.to_vec())).unwrap_or_else(|_| base.to_vec())
         }
@@ -240,7 +284,8 @@ fn create(target: Option<SearchTarget>, at: POINT, initial: &str, dpi: u32, orig
     close();
     crate::hint::hide();
     let sc = |v| win::scale(v, dpi);
-    let (mut w, h) = (sc(340), sc(if target.is_some() { 380 } else { 48 }));
+    let find = matches!(target, Some(SearchTarget::Find));
+    let (mut w, mut h) = if find { (sc(600), sc(420)) } else { (sc(340), sc(if target.is_some() { 380 } else { 48 })) };
     let mut mi: MONITORINFO = unsafe { std::mem::zeroed() };
     mi.cbSize = std::mem::size_of::<MONITORINFO>() as u32;
     unsafe {
@@ -248,7 +293,12 @@ fn create(target: Option<SearchTarget>, at: POINT, initial: &str, dpi: u32, orig
             return;
         }
     }
-    let (preferred_x, preferred_y) = if let Some((_, anchor)) = origin {
+    let (preferred_x, preferred_y) = if find {
+        let work = mi.rcWork;
+        w = w.min(work.right - work.left);
+        h = h.min(work.bottom - work.top);
+        ((work.left + work.right - w) / 2, work.top + (work.bottom - work.top - h) / 3)
+    } else if let Some((_, anchor)) = origin {
         let work = mi.rcWork;
         let edge = crate::dock::current_edge().unwrap_or(crate::dock_layout::Edge::Right);
         let rect = crate::dock_layout::adjacent(
@@ -368,7 +418,9 @@ fn create(target: Option<SearchTarget>, at: POINT, initial: &str, dpi: u32, orig
         SendMessageW(edit, WM_SETFONT, font as usize, 1);
         SendMessageW(edit, EM_LIMITTEXT, 80, 0);
         SendMessageW(edit, EM_SETSEL, initial.encode_utf16().count(), initial.encode_utf16().count() as isize);
-        let cue = if matches!(target, Some(SearchTarget::All)) {
+        let cue = if find {
+            i18n::choose("Hızlı bul – dosya, klasör veya yol", "Fast Find – file, folder or path")
+        } else if matches!(target, Some(SearchTarget::All)) {
             i18n::choose("Tüm dosyalarda ara…", "Search all files…")
         } else {
             i18n::choose("Dosya ara…", "Search files…")
@@ -392,7 +444,21 @@ fn create(target: Option<SearchTarget>, at: POINT, initial: &str, dpi: u32, orig
         let brush = CreateSolidBrush(theme::BG);
         let corners = FrameCorners::new(w, h, dpi);
         ACTIVE.with(|s| {
-            *s.borrow_mut() = Some(State { hwnd, edit, list, status, font, brush, corners, target, base, source, matches: Vec::new() })
+            *s.borrow_mut() = Some(State {
+                hwnd,
+                edit,
+                list,
+                status,
+                font,
+                brush,
+                corners,
+                target,
+                base,
+                source,
+                matches: Vec::new(),
+                folder: None,
+                directories: Vec::new(),
+            })
         });
         if target.is_none() {
             super::ring::editing_started();
@@ -415,6 +481,10 @@ fn create(target: Option<SearchTarget>, at: POINT, initial: &str, dpi: u32, orig
 }
 fn label(slot: &SlotRef, target: SearchTarget) -> String {
     match slot {
+        SlotRef::Item(p) if matches!(target, SearchTarget::Find) => {
+            let name = p.file_name().unwrap_or(p.as_os_str()).to_string_lossy();
+            format!("{name}   ·   {}", p.parent().unwrap_or_else(|| std::path::Path::new("")).display())
+        }
         SlotRef::Item(p) => p.file_name().unwrap_or(p.as_os_str()).to_string_lossy().into_owned(),
         SlotRef::Back => i18n::choose("‹ Geri", "‹ Back").to_owned(),
         SlotRef::Group(gi) => {
@@ -437,6 +507,9 @@ fn label(slot: &SlotRef, target: SearchTarget) -> String {
 }
 pub fn refresh_source() {
     let Some(target) = ACTIVE.with(|s| s.borrow().as_ref().and_then(|s| s.target)) else { return };
+    if matches!(target, SearchTarget::Find) {
+        return;
+    }
     let base = refs(target);
     let source = candidates(target, &base);
     let changed = ACTIVE.with(|s| {
@@ -464,6 +537,18 @@ fn refresh() {
         super::ring::set_search(&query);
         return;
     };
+    if matches!(target, Some(SearchTarget::Find)) {
+        let folder = ACTIVE.with(|s| {
+            let mut state = s.borrow_mut();
+            let s = state.as_mut()?;
+            s.matches.clear();
+            s.directories.clear();
+            s.folder.clone()
+        });
+        crate::find::query(query, folder);
+        render();
+        return;
+    }
     let snapshot = ACTIVE.with(|s| {
         let mut state = s.borrow_mut();
         let s = state.as_mut()?;
@@ -478,9 +563,9 @@ fn render() {
     let snapshot = ACTIVE.with(|s| {
         let s = s.borrow();
         let s = s.as_ref()?;
-        Some((s.list, s.status, s.matches.len()))
+        Some((s.list, s.status, s.matches.len(), s.folder.clone(), matches!(s.target, Some(SearchTarget::Find))))
     });
-    let Some((list, status, total)) = snapshot else {
+    let Some((list, status, total, folder, find)) = snapshot else {
         return;
     };
     unsafe {
@@ -490,7 +575,20 @@ fn render() {
         SendMessageW(list, LB_SETTOPINDEX, 0, 0);
         SendMessageW(list, WM_SETREDRAW, 1, 0);
         InvalidateRect(list, std::ptr::null(), 1);
-        let caption = format!("{total} {}", i18n::choose("sonuç", "results"));
+        let caption = if find {
+            folder.map_or_else(
+                || {
+                    i18n::choose(
+                        "Enter Aç  ·  Ctrl+Enter Explorer  ·  → Gir  ·  ← Üst",
+                        "Enter Open  ·  Ctrl+Enter Explorer  ·  → Enter folder  ·  ← Up",
+                    )
+                    .into()
+                },
+                |p| p.display().to_string(),
+            )
+        } else {
+            format!("{total} {}", i18n::choose("sonuç", "results"))
+        };
         SetWindowTextW(status, win::wide(caption).as_ptr());
     }
 }
@@ -520,6 +618,47 @@ unsafe fn draw_row(draw: &DRAWITEMSTRUCT) {
     let mut text = win::wide(label(&slot, target));
     DrawTextW(draw.hDC, text.as_mut_ptr(), -1, &mut rect, DT_SINGLELINE | DT_VCENTER | DT_END_ELLIPSIS | DT_NOPREFIX);
     SelectObject(draw.hDC, old);
+}
+
+fn find_key(key: u16) -> bool {
+    let Some((_, edit, list)) = handles() else { return false };
+    if !ACTIVE.with(|s| s.borrow().as_ref().is_some_and(|s| matches!(s.target, Some(SearchTarget::Find)))) {
+        return false;
+    }
+    let selected = unsafe { SendMessageW(list, LB_GETCURSEL, 0, 0) };
+    let next = ACTIVE.with(|s| {
+        let mut state = s.borrow_mut();
+        let s = state.as_mut().filter(|s| matches!(s.target, Some(SearchTarget::Find)))?;
+        if key == VK_LEFT {
+            let folder = s.folder.as_ref()?;
+            s.folder = crate::find::parent(folder);
+        } else if let Some(SlotRef::Item(path)) = s.matches.get(selected as usize) {
+            if key == VK_RETURN {
+                return Some(Some(path.clone()));
+            }
+            if s.directories.contains(path) {
+                s.folder = Some(path.clone());
+            } else {
+                return None;
+            }
+        } else {
+            return None;
+        }
+        Some(None)
+    });
+    match next {
+        Some(Some(path)) => {
+            close();
+            crate::items::reveal(path);
+        }
+        Some(None) => unsafe {
+            SetWindowTextW(edit, win::wide("").as_ptr());
+            SetFocus(edit);
+            refresh();
+        },
+        None => return false,
+    }
+    true
 }
 
 fn activate() {
@@ -583,6 +722,8 @@ unsafe extern "system" fn input_proc(hwnd: HWND, msg: u32, w: WPARAM, l: LPARAM,
             }
             0
         }
+        WM_KEYDOWN if matches!(w as u16, VK_LEFT | VK_RIGHT) && GetKeyState(VK_SHIFT as i32) >= 0 && find_key(w as u16) => 0,
+        WM_KEYDOWN if w == VK_RETURN as usize && GetKeyState(VK_CONTROL as i32) < 0 && find_key(VK_RETURN) => 0,
         WM_KEYDOWN if w == VK_RETURN as usize => {
             if let Some((h, _, list)) = handles() {
                 if list.is_null() {

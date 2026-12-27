@@ -96,7 +96,7 @@ pub fn start() {
     let t = diag::since_start_ms();
     let st: &'static State = Box::leak(Box::new(State {
         reader: RefCell::new(Some(desktop::Reader::start(app().controller.get() as usize))),
-        hidden: Cell::new(false),
+        hidden: Cell::new(crate::views::current() != crate::views::View::Circles),
         entries: RefCell::new(Vec::new()),
         windows: RefCell::new(Vec::new()),
         watcher: RefCell::new(None),
@@ -164,6 +164,7 @@ pub fn rebuild() {
         }
     }
     crate::dock::refresh();
+    crate::views::refresh();
 }
 
 /// Explicit tray recovery: recreate missing windows, clamp positions and reveal the circles.
@@ -260,6 +261,7 @@ pub fn refresh_all() {
     }
     ring::refresh();
     launcher::refresh_source();
+    crate::views::refresh();
     crate::dock::refresh();
 }
 
@@ -346,8 +348,11 @@ pub fn wait_handles() -> Vec<HANDLE> {
 /// Desktop folder handle `i` was signalled: re-arm it and re-list after a short pause.
 pub fn on_desktop_signal(i: usize) {
     let Some(st) = state() else { return };
-    if let Some(w) = st.watcher.borrow_mut().as_mut() {
-        w.rearm(i);
+    let failed = st.watcher.borrow_mut().as_mut().is_some_and(|w| !w.rearm(i));
+    if failed {
+        if let Some(reader) = st.reader.borrow().as_ref() {
+            reader.recover();
+        }
     }
     unsafe { SetTimer(app().controller.get(), TIMER_DESKTOP, DESKTOP_DEBOUNCE_MS, None) };
 }
@@ -500,6 +505,17 @@ pub fn popup(entries: &[(usize, &str)], at: POINT) -> usize {
                         DestroyMenu(submenu);
                     }
                 }
+            } else if id == 74 {
+                let submenu = CreatePopupMenu();
+                if !submenu.is_null() {
+                    for (index, view) in crate::views::View::ALL.iter().enumerate() {
+                        let flags = MF_STRING | if *view == crate::views::current() { MF_CHECKED } else { 0 };
+                        AppendMenuW(submenu, flags, 75 + index, win::wide(view.label()).as_ptr());
+                    }
+                    if AppendMenuW(m, MF_POPUP, submenu as usize, win::wide(label).as_ptr()) == 0 {
+                        DestroyMenu(submenu);
+                    }
+                }
             } else if id == IDM_GRID {
                 let submenu = CreatePopupMenu();
                 if !submenu.is_null() {
@@ -599,6 +615,8 @@ fn global_entries() -> Vec<(usize, &'static str)> {
     vec![
         (0, ""),
         (IDM_GRID, "&Izgara"),
+        (73, crate::i18n::choose("Hızlı bul", "Fast Find")),
+        (74, crate::i18n::choose("Görünüm", "View")),
         (crate::settings::MENU_ID, crate::settings::label()),
         (crate::settings::HELP_ID, crate::settings::help_label()),
         (crate::desktop_view::MENU_ID, crate::desktop_view::MENU_LABEL),
@@ -645,6 +663,8 @@ fn dock_command(command: usize) {
 
 fn circle_command(which: Which, command: usize) {
     match (command, which) {
+        (73, _) => launcher::open_find(),
+        (id @ 75..=77, _) => crate::views::select(crate::views::View::ALL[id - 75]),
         (crate::settings::MENU_ID, _) => {
             let mut at = POINT { x: 0, y: 0 };
             unsafe { GetCursorPos(&mut at) };

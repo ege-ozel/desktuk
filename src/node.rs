@@ -326,6 +326,10 @@ fn item_path(i: usize) -> Option<PathBuf> {
 /// re-enter the window procedure.
 pub fn launch(hwnd: HWND, i: usize) {
     if let Some(path) = item_path(i) {
+        if !app().args.selftest {
+            items::launch(path, hwnd);
+            return;
+        }
         let r = items::open(&path, hwnd);
         *app().last_launch.borrow_mut() = Some((path, r));
     }
@@ -352,7 +356,7 @@ fn item_context_menu(screen: POINT, i: usize) -> bool {
         ],
     );
     match choice {
-        crate::shell_menu::Choice::Extra(IDM_SHELL_LOCATION) => items::open_location(&path),
+        crate::shell_menu::Choice::Extra(IDM_SHELL_LOCATION) => items::reveal(path),
         crate::shell_menu::Choice::Extra(IDM_SHELL_EXIT) => crate::app::quit(),
         crate::shell_menu::Choice::Extra(crate::desktop_view::MENU_ID) => crate::desktop_view::toggle_from_menu(),
         crate::shell_menu::Choice::Failed => return false,
@@ -395,7 +399,7 @@ fn context_menu(hwnd: HWND, screen: POINT, item: Option<usize>) {
             (IDM_OPEN, Some(i)) => launch(hwnd, i),
             (IDM_LOCATION, Some(i)) => {
                 if let Some(p) = item_path(i) {
-                    items::open_location(&p);
+                    items::reveal(p);
                 }
             }
             (IDM_EXIT, _) => crate::app::quit(),

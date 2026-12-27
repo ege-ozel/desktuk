@@ -85,7 +85,7 @@ fn open(owner: HWND, at: POINT, page: u8) {
         }
         PAGE.set(page);
         PANEL_OWNER.set(owner);
-        let dpi = unsafe { GetDpiForWindow(hwnd) }.max(96);
+        let dpi = panel_dpi(hwnd);
         let (w, h) = size(page, dpi);
         let rect = win::window_rect(hwnd);
         let fallback = POINT { x: rect.right - w, y: rect.top };
@@ -102,7 +102,7 @@ fn open(owner: HWND, at: POINT, page: u8) {
 
     PAGE.set(page);
     PANEL_OWNER.set(owner);
-    let dpi = unsafe { GetDpiForWindow(owner) }.max(96);
+    let dpi = fit_dpi(at, page, unsafe { GetDpiForWindow(owner) }.max(96));
     let (w, h) = size(page, dpi);
     let (x, y) = position_left_of(owner, at, w, h, dpi);
     let hwnd = unsafe {
@@ -163,11 +163,27 @@ fn register_class() {
     }
 }
 
+fn fit_dpi(point: POINT, page: u8, dpi: u32) -> u32 {
+    let mut monitor = MONITORINFO { cbSize: std::mem::size_of::<MONITORINFO>() as u32, ..Default::default() };
+    if unsafe { GetMonitorInfoW(MonitorFromPoint(point, MONITOR_DEFAULTTONEAREST), &mut monitor) } == 0 {
+        return dpi;
+    }
+    let work = monitor.rcWork;
+    let (w, h) = size(page, 96);
+    let limit = ((work.right - work.left) * 96 / w).min((work.bottom - work.top) * 96 / h);
+    dpi.min(limit.max(1) as u32)
+}
+
+fn panel_dpi(hwnd: HWND) -> u32 {
+    let rect = win::window_rect(hwnd);
+    fit_dpi(POINT { x: rect.left, y: rect.top }, PAGE.get(), unsafe { GetDpiForWindow(hwnd) }.max(96))
+}
+
 fn size(page: u8, dpi: u32) -> (i32, i32) {
     if page == GUIDE {
         (scale(540, dpi), scale(710, dpi))
     } else {
-        (scale(380, dpi), scale(520, dpi))
+        (scale(380, dpi), scale(746, dpi))
     }
 }
 
@@ -327,6 +343,77 @@ fn draw_close(dc: windows_sys::Win32::Graphics::Gdi::HDC, dpi: u32, x: i32) {
     );
 }
 
+fn find_action(hwnd: HWND, action: usize) {
+    if action == 3 {
+        let current = crate::views::current();
+        let next = match current {
+            crate::views::View::Circles => crate::views::View::Dock,
+            crate::views::View::Dock => crate::views::View::Classic,
+            crate::views::View::Classic => crate::views::View::Circles,
+        };
+        crate::views::select(next);
+        unsafe {
+            InvalidateRect(hwnd, std::ptr::null(), 1);
+        }
+        return;
+    }
+    if action == 4 {
+        use crate::dock_layout::Edge;
+        let mut board = app().board.borrow_mut();
+        board.shelf_edge = match board.shelf_edge {
+            Edge::Bottom => Edge::Left,
+            Edge::Left => Edge::Top,
+            Edge::Top => Edge::Right,
+            Edge::Right => Edge::Bottom,
+        };
+        drop(board);
+        crate::views::refresh();
+    } else if action == 0 {
+        let keys = crate::find::KEYS;
+        let mut board = app().board.borrow_mut();
+        let index = keys.iter().position(|k| *k == board.find_key).unwrap_or(0);
+        board.find_key = keys[(index + 1) % keys.len()];
+        drop(board);
+        crate::find::register();
+    } else {
+        if action == 1 {
+            use windows_sys::Win32::UI::Shell::*;
+            let title = win::wide(i18n::choose("Hızlı bul için klasör seçin", "Choose a folder for Fast Find"));
+            let info = BROWSEINFOW {
+                hwndOwner: hwnd,
+                lpszTitle: title.as_ptr(),
+                ulFlags: BIF_RETURNONLYFSDIRS | BIF_NONEWFOLDERBUTTON | BIF_NEWDIALOGSTYLE,
+                ..Default::default()
+            };
+            let pidl = unsafe { SHBrowseForFolderW(&info) };
+            if pidl.is_null() {
+                return;
+            }
+            let mut buf = [0u16; 260];
+            let ok = unsafe { SHGetPathFromIDListW(pidl, buf.as_mut_ptr()) };
+            unsafe {
+                windows_sys::Win32::System::Com::CoTaskMemFree(pidl.cast());
+            }
+            if ok == 0 {
+                return;
+            }
+            let path = std::path::PathBuf::from(win::from_wide(&buf));
+            let mut board = app().board.borrow_mut();
+            if board.find_folders.contains(&path) {
+                return;
+            }
+            board.find_folders.push(path);
+        } else if app().board.borrow_mut().find_folders.pop().is_none() {
+            return;
+        }
+        crate::find::restart();
+    }
+    app().save_config();
+    unsafe {
+        InvalidateRect(hwnd, std::ptr::null(), 1);
+    }
+}
+
 fn paint_settings(dc: windows_sys::Win32::Graphics::Gdi::HDC, dpi: u32) {
     let (english, hints) = settings_state();
     let startup = STARTUP_ENABLED.get();
@@ -477,6 +564,35 @@ fn paint_settings(dc: windows_sys::Win32::Graphics::Gdi::HDC, dpi: u32) {
         DT_CENTER | DT_VCENTER | DT_SINGLELINE,
     );
 
+    let folders = app().board.borrow().find_folders.clone();
+    let last = folders.last().and_then(|p| p.file_name()).unwrap_or_default().to_string_lossy();
+    let edge = match app().board.borrow().shelf_edge {
+        crate::dock_layout::Edge::Bottom => i18n::choose("Alt", "Bottom"),
+        crate::dock_layout::Edge::Left => i18n::choose("Sol", "Left"),
+        crate::dock_layout::Edge::Right => i18n::choose("Sağ", "Right"),
+        crate::dock_layout::Edge::Top => i18n::choose("Üst", "Top"),
+    };
+    let rows = [
+        format!("F2  {}  {}", i18n::choose("Hızlı bul", "Fast Find"), crate::find::shortcut()),
+        format!("F3  {} ({})", i18n::choose("Klasör ekle", "Add folder"), folders.len()),
+        format!("F4  {}  {last}", i18n::choose("Son klasörü çıkar", "Remove last folder")),
+        format!("F5  {}  {}", i18n::choose("Görünüm", "View"), crate::views::current().label()),
+        format!("F6  {}  {edge}", i18n::choose("Simge çubuğu kenarı", "Dock edge")),
+    ];
+    for (index, label) in rows.iter().enumerate() {
+        let y = 508 + index as i32 * 46;
+        rounded(dc, text_rect(18, y, 344, 40, dpi), dpi, crate::theme::RAISED, crate::theme::BORDER);
+        color_text(
+            dc,
+            label,
+            text_rect(29, y, 324, 40, dpi),
+            dpi,
+            crate::theme::TEXT,
+            false,
+            90,
+            DT_LEFT | DT_VCENTER | DT_SINGLELINE | windows_sys::Win32::Graphics::Gdi::DT_END_ELLIPSIS,
+        );
+    }
     rounded(dc, text_rect(18, 430, 344, 68, dpi), dpi, crate::theme::RAISED, crate::theme::BORDER);
     color_text(
         dc,
@@ -582,7 +698,7 @@ unsafe extern "system" fn panel_proc(hwnd: HWND, message: u32, wparam: WPARAM, l
             let background = CreateSolidBrush(crate::theme::BG);
             FillRect(dc, &client, background);
             DeleteObject(background);
-            let dpi = GetDpiForWindow(hwnd).max(96);
+            let dpi = panel_dpi(hwnd);
             rounded(
                 dc,
                 win::rect(scale(1, dpi), scale(1, dpi), client.right - scale(1, dpi), client.bottom - scale(1, dpi)),
@@ -610,7 +726,7 @@ unsafe extern "system" fn panel_proc(hwnd: HWND, message: u32, wparam: WPARAM, l
             }
             let point = POINT { x: win::x_lparam(lparam), y: win::y_lparam(lparam) };
             let panel_width = if PAGE.get() == GUIDE { 540 } else { 380 };
-            let dpi = GetDpiForWindow(hwnd).max(96);
+            let dpi = panel_dpi(hwnd);
             let hovered = point.x >= scale(panel_width - 48, dpi)
                 && point.x < scale(panel_width - 8, dpi)
                 && point.y >= scale(10, dpi)
@@ -624,7 +740,7 @@ unsafe extern "system" fn panel_proc(hwnd: HWND, message: u32, wparam: WPARAM, l
         WM_MOUSELEAVE => {
             TRACKING_MOUSE.set(false);
             if CLOSE_HOVERED.replace(false) {
-                let dpi = GetDpiForWindow(hwnd).max(96);
+                let dpi = panel_dpi(hwnd);
                 let panel_width = if PAGE.get() == GUIDE { 540 } else { 380 };
                 let rect = win::rect(scale(panel_width - 50, dpi), scale(10, dpi), scale(panel_width - 8, dpi), scale(50, dpi));
                 InvalidateRect(hwnd, &rect, 0);
@@ -635,18 +751,22 @@ unsafe extern "system" fn panel_proc(hwnd: HWND, message: u32, wparam: WPARAM, l
             click(hwnd, win::x_lparam(lparam), win::y_lparam(lparam));
             0
         }
+        WM_KEYDOWN if PAGE.get() == SETTINGS && (0x71..=0x75).contains(&wparam) => {
+            find_action(hwnd, wparam - 0x71);
+            0
+        }
         WM_KEYDOWN if wparam == windows_sys::Win32::UI::Input::KeyboardAndMouse::VK_ESCAPE as usize => {
             DestroyWindow(hwnd);
             0
         }
-        WM_ACTIVATE if (wparam & 0xffff) as u32 == WA_INACTIVE => {
+        WM_ACTIVATE if (wparam & 0xffff) as u32 == WA_INACTIVE && unsafe { GetWindow(lparam as HWND, GW_OWNER) } != hwnd => {
             DestroyWindow(hwnd);
             0
         }
         WM_NCHITTEST => {
             let mut point = POINT { x: win::x_lparam(lparam), y: win::y_lparam(lparam) };
             ScreenToClient(hwnd, &mut point);
-            let dpi = GetDpiForWindow(hwnd).max(96);
+            let dpi = panel_dpi(hwnd);
             let panel_width = if PAGE.get() == GUIDE { 540 } else { 380 };
             if point.y < scale(62, dpi) && point.x < scale(panel_width - 52, dpi) {
                 HTCAPTION as LRESULT
@@ -669,7 +789,7 @@ unsafe extern "system" fn panel_proc(hwnd: HWND, message: u32, wparam: WPARAM, l
 }
 
 fn click(hwnd: HWND, x: i32, y: i32) {
-    let dpi = unsafe { GetDpiForWindow(hwnd) }.max(96);
+    let dpi = panel_dpi(hwnd);
     let x = x * 96 / dpi as i32;
     let y = y * 96 / dpi as i32;
     if x >= 330 && y <= 48 {
@@ -679,6 +799,7 @@ fn click(hwnd: HWND, x: i32, y: i32) {
     if PAGE.get() == GUIDE {
         if (652..=700).contains(&y) {
             PAGE.set(SETTINGS);
+            let dpi = panel_dpi(hwnd);
             let (w, h) = size(SETTINGS, dpi);
             let rect = win::window_rect(hwnd);
             let fallback = POINT { x: rect.right - w, y: rect.top };
@@ -690,6 +811,10 @@ fn click(hwnd: HWND, x: i32, y: i32) {
                 SetForegroundWindow(hwnd);
             }
         }
+        return;
+    }
+    if (508..738).contains(&y) && (18..=362).contains(&x) {
+        find_action(hwnd, ((y - 508) / 46) as usize);
         return;
     }
     if (115..=150).contains(&y) {
@@ -725,6 +850,7 @@ fn click(hwnd: HWND, x: i32, y: i32) {
         }
     } else if (430..=498).contains(&y) {
         PAGE.set(GUIDE);
+        let dpi = panel_dpi(hwnd);
         let (w, h) = size(GUIDE, dpi);
         let rect = win::window_rect(hwnd);
         let fallback = POINT { x: rect.right - w, y: rect.top };

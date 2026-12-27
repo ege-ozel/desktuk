@@ -115,14 +115,16 @@ impl Watcher {
 
     /// A failed rearm can leave a permanently signalled handle. Retire it
     /// so the UI message loop can still dispatch input and timers.
-    pub fn rearm(&mut self, i: usize) {
+    pub fn rearm(&mut self, i: usize) -> bool {
         if let Some(&h) = self.handles.get(i) {
             if unsafe { FindNextChangeNotification(h as HANDLE) } == 0 {
                 self.handles.remove(i);
                 unsafe { FindCloseChangeNotification(h as HANDLE) };
                 dlog!("desktop watch rearm failed");
+                return false;
             }
         }
+        true
     }
 }
 
@@ -136,6 +138,7 @@ impl Drop for Watcher {
 
 pub struct Reader {
     requests: std::sync::mpsc::SyncSender<()>,
+    recover: std::sync::Arc<std::sync::atomic::AtomicBool>,
     results: std::sync::mpsc::Receiver<(Option<Watcher>, Vec<Entry>)>,
 }
 
@@ -146,12 +149,14 @@ impl Reader {
         })
     }
 
-    fn start_with(directories: impl FnOnce() -> Vec<PathBuf> + Send + 'static, notify: impl Fn() -> bool + Send + 'static) -> Self {
+    fn start_with(directories: impl Fn() -> Vec<PathBuf> + Send + 'static, notify: impl Fn() -> bool + Send + 'static) -> Self {
         use std::sync::mpsc;
         let (requests, pending) = mpsc::sync_channel(1);
         let (send, results) = mpsc::channel();
+        let recover = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false));
+        let repair = recover.clone();
         let worker = std::thread::Builder::new().name("desktop-reader".into()).spawn(move || {
-            let dirs = directories();
+            let mut dirs = directories();
             // Arm before the first scan so changes during enumeration trigger another scan.
             let mut watcher = Some(Watcher::new(&dirs));
             loop {
@@ -159,20 +164,32 @@ impl Reader {
                 if send.send((watcher.take(), entries)).is_err() {
                     break;
                 }
-                if !notify() || pending.recv().is_err() {
+                if !notify() {
                     break;
+                }
+                if pending.recv().is_err() {
+                    break;
+                }
+                if repair.swap(false, std::sync::atomic::Ordering::AcqRel) {
+                    dirs = directories();
+                    watcher = Some(Watcher::new(&dirs));
                 }
             }
         });
         if let Err(error) = worker {
             dlog!("desktop reader failed: {error}");
         }
-        Self { requests, results }
+        Self { requests, results, recover }
     }
 
     pub fn request(&self) {
         // A queued scan already covers all changes received before it starts.
         let _ = self.requests.try_send(());
+    }
+
+    pub fn recover(&self) {
+        self.recover.store(true, std::sync::atomic::Ordering::Release);
+        self.request();
     }
 
     pub fn take(&self) -> Option<(Option<Watcher>, Vec<Entry>)> {
@@ -199,6 +216,9 @@ mod tests {
         reader.request();
         ready.recv_timeout(std::time::Duration::from_secs(3)).unwrap();
         assert!(reader.take().unwrap().0.is_none());
+        reader.recover();
+        ready.recv_timeout(std::time::Duration::from_secs(3)).unwrap();
+        assert!(reader.take().unwrap().0.is_some());
     }
 
     #[test]

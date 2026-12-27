@@ -317,6 +317,7 @@ pub fn spawn_loader(controller: HWND, paths: Vec<PathBuf>) {
 /// Launch from the circles UI without waiting for a network target or a slow
 /// shell extension. The panel self-test still needs the synchronous PID result.
 pub fn launch(path: PathBuf, owner: HWND) {
+    crate::find::opened(&path);
     let owner = owner as usize;
     let worker = std::thread::Builder::new().name("shell-launch".into()).spawn(move || {
         use windows_sys::Win32::System::Com::{CoInitializeEx, CoUninitialize, COINIT_APARTMENTTHREADED};
@@ -364,6 +365,16 @@ pub fn open(path: &Path, owner: HWND) -> Result<u32, u32> {
 }
 
 /// Opens the containing folder in Explorer with the item selected.
+pub fn reveal(path: PathBuf) {
+    let _ = std::thread::Builder::new().name("find-location".into()).spawn(move || {
+        use windows_sys::Win32::System::Com::{CoInitializeEx, CoUninitialize, COINIT_APARTMENTTHREADED};
+        if unsafe { CoInitializeEx(std::ptr::null(), COINIT_APARTMENTTHREADED as u32) } >= 0 {
+            open_location(&path);
+            unsafe { CoUninitialize() };
+        }
+    });
+}
+
 pub fn open_location(path: &Path) {
     let w = wide_path(path);
     unsafe {
@@ -406,7 +417,24 @@ fn listing(dir: &Path) -> Vec<PathBuf> {
 
 /// Initial items for a first run: a few entries already on the user's desktop,
 /// padded with well-known system targets so the node always has at least two items.
-pub fn default_items() -> Vec<PathBuf> {
+pub fn spawn_defaults(controller: HWND) {
+    let controller = controller as usize;
+    let worker = std::thread::Builder::new().name("panel-defaults".into()).spawn(move || {
+        let raw = Box::into_raw(Box::new(default_items()));
+        unsafe {
+            if windows_sys::Win32::UI::WindowsAndMessaging::PostMessageW(controller as HWND, crate::app::WM_APP_DEFAULTS, 0, raw as isize)
+                == 0
+            {
+                drop(Box::from_raw(raw));
+            }
+        }
+    });
+    if let Err(error) = worker {
+        dlog!("default item worker failed: {error}");
+    }
+}
+
+fn default_items() -> Vec<PathBuf> {
     let mut out = Vec::new();
     for id in [&FOLDERID_Desktop, &FOLDERID_PublicDesktop] {
         if let Some(dir) = known_folder(id) {

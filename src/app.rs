@@ -30,6 +30,7 @@ pub const WM_APP_RING_LOADED: u32 = WM_APP + 4;
 pub const WM_APP_TRAY: u32 = WM_APP + 5;
 pub const WM_APP_SHOW: u32 = WM_APP + 6;
 pub const WM_APP_DESKTOP_READY: u32 = WM_APP + 7;
+pub const WM_APP_DEFAULTS: u32 = WM_APP + 9;
 
 const TIMER_RECREATE: usize = 1;
 const TIMER_EXIT: usize = 2;
@@ -124,6 +125,8 @@ pub fn schedule_trim() {
 pub fn quit() {
     let a = app();
     a.quitting.set(true);
+    crate::find::shutdown();
+    crate::views::close();
     tray::remove(a.controller.get());
     circles::shutdown();
     crate::dock::shutdown();
@@ -141,8 +144,12 @@ pub fn show() {
         return;
     }
     if a.ui == Ui::Circles {
-        circles::show();
-        crate::dock::show();
+        if crate::views::current() == crate::views::View::Circles {
+            circles::show();
+            crate::dock::show();
+        } else {
+            crate::views::show();
+        }
     } else if try_recreate_node() {
         let node = a.node.get();
         node::reposition(node);
@@ -260,6 +267,9 @@ pub fn run() -> i32 {
     let mut board = saved.as_ref().map(|c| c.board.clone()).unwrap_or_default();
     if saved.is_none() {
         board.grid = 4;
+        // Start directly in the user's Windows language with the compact interface.
+        board.english = unsafe { windows_sys::Win32::Globalization::GetUserDefaultUILanguage() } & 0x03ff != 0x1f;
+        board.hints = false;
     }
     let panel_items = saved.as_ref().map(|c| c.items.clone()).unwrap_or_default();
     let paths: Vec<PathBuf> = if ui == Ui::Circles {
@@ -269,8 +279,9 @@ pub fn run() -> i32 {
     } else if let Some(c) = saved.as_ref().filter(|c| !c.items.is_empty()) {
         c.items.clone()
     } else {
-        items::default_items()
+        Vec::new()
     };
+    let defaults = ui == Ui::Panel && paths.is_empty();
     let t_items = diag::since_start_ms();
     let (loaded, load_paths): (Vec<Item>, Vec<PathBuf>) = match ui {
         Ui::Panel => (paths.iter().cloned().map(Item::placeholder).collect(), paths),
@@ -311,12 +322,24 @@ pub fn run() -> i32 {
 
     let controller = create_controller();
     a.controller.set(controller);
-    items::spawn_loader(controller, load_paths);
+    if defaults {
+        items::spawn_defaults(controller);
+    } else {
+        items::spawn_loader(controller, load_paths);
+    }
     a.notify_id.set(watch::register(controller));
     dlog!("ui={}", ui.name());
     if ui == Ui::Circles {
         circles::start();
-        crate::dock::create();
+        if crate::views::current() == crate::views::View::Circles {
+            crate::dock::create();
+        } else {
+            crate::views::show();
+        }
+        if !a.args.allow_multiple {
+            crate::find::register();
+            crate::find::restart();
+        }
     } else {
         node::register_class();
         if let Err(e) = node::create() {
@@ -332,7 +355,7 @@ pub fn run() -> i32 {
     if !a.args.allow_multiple {
         install_tray();
     }
-    if first_run || a.args.ui.is_some() {
+    if !defaults && (first_run || a.args.ui.is_some()) {
         a.save_config();
     }
 
@@ -609,6 +632,14 @@ unsafe extern "system" fn controller_proc(hwnd: HWND, msg: u32, wparam: WPARAM, 
             on_node_lost();
             0
         }
+        WM_HOTKEY if wparam == crate::find::HOTKEY_ID => {
+            circles::launcher::open_find();
+            0
+        }
+        crate::find::READY => {
+            circles::launcher::find_ready();
+            0
+        }
         WM_APP_DESKTOP_READY => {
             circles::desktop_ready();
             0
@@ -620,8 +651,25 @@ unsafe extern "system" fn controller_proc(hwnd: HWND, msg: u32, wparam: WPARAM, 
             }
             0
         }
+        WM_APP_DEFAULTS => {
+            let paths = *Box::from_raw(lparam as *mut Vec<PathBuf>);
+            if a.ui == Ui::Panel && a.items.borrow().is_empty() {
+                *a.items.borrow_mut() = paths.iter().cloned().map(Item::placeholder).collect();
+                items::spawn_loader(hwnd, paths);
+                let node = a.node.get();
+                if !node.is_null() {
+                    node::reposition(node);
+                }
+                a.save_config();
+            }
+            0
+        }
         WM_APP_ITEMS_LOADED => {
             let metas = *Box::from_raw(lparam as *mut Vec<(PathBuf, items::Meta, items::LoadedIcon)>);
+            if a.ui == Ui::Circles {
+                crate::views::icons(metas);
+                return 0;
+            }
             {
                 let mut items = a.items.borrow_mut();
                 for (p, m, icon) in metas {

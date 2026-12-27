@@ -32,6 +32,10 @@ pub struct Board {
     pub added_order: Vec<PathBuf>,
     pub dock_locked: bool,
     pub english: bool,
+    pub view: crate::views::View,
+    pub shelf_edge: crate::dock_layout::Edge,
+    pub find_key: u32,
+    pub find_folders: Vec<PathBuf>,
     pub hints: bool,
     /// Settings and Quick Guide text scale: 90, 100, or 110 percent.
     pub menu_text_scale: u8,
@@ -52,6 +56,10 @@ impl Default for Board {
             added_order: Vec::new(),
             dock_locked: false,
             english: false,
+            view: crate::views::View::Circles,
+            shelf_edge: crate::dock_layout::Edge::Bottom,
+            find_key: crate::find::KEYS[0],
+            find_folders: Vec::new(),
             hints: true,
             menu_text_scale: 90,
             circles: Vec::new(),
@@ -331,6 +339,21 @@ impl Board {
                 self.grid = value.trim().parse::<u8>().ok().filter(|n| matches!(n, 2..=4 | 6 | 8)).unwrap_or(0);
             }
             "language" => self.english = value.trim() == "en",
+            "view" => self.view = crate::views::View::parse(value),
+            "shelf_edge" => self.shelf_edge = crate::dock_layout::Edge::parse(value).unwrap_or(crate::dock_layout::Edge::Bottom),
+            "find_key" => {
+                if let Ok(key) = value.parse() {
+                    if crate::find::KEYS.contains(&key) {
+                        self.find_key = key;
+                    }
+                }
+            }
+            "find_folder" => {
+                let path = PathBuf::from(value);
+                if path.is_absolute() && !self.find_folders.contains(&path) {
+                    self.find_folders.push(path);
+                }
+            }
             "usage_tips" => self.hints = value.trim() != "0",
             "menu_text_scale" => {
                 self.menu_text_scale = value.trim().parse::<u8>().ok().filter(|n| matches!(n, 90 | 100 | 110)).unwrap_or(90);
@@ -413,6 +436,13 @@ impl Board {
     pub fn render(&self) -> String {
         let mut s = String::new();
         s += "always_on_top=1\n";
+        s += &format!("view={}\nshelf_edge={}\n", self.view.name(), self.shelf_edge.name());
+        if self.find_key != crate::find::KEYS[0] {
+            s += &format!("find_key={}\n", self.find_key);
+        }
+        for path in &self.find_folders {
+            s += &format!("find_folder={}\n", path.display());
+        }
         if self.english {
             s += "language=en\n";
         }

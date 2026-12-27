@@ -65,8 +65,7 @@ pub fn all_refs(board: &Board, recent: &[PathBuf]) -> Vec<SlotRef> {
 
 /// Two stable ranks in O(n), without sorting or cloning non-matching paths.
 fn search_key(text: &str) -> String {
-    // Tolerate both Turkish I forms without allocating a second normalized string.
-    text.chars().map(|c| if matches!(c, '\u{130}' | '\u{131}') { 'i' } else { c }).flat_map(char::to_lowercase).collect()
+    crate::find::fold(text)
 }
 
 pub fn filter_refs(refs: &[SlotRef], query: &str) -> Vec<SlotRef> {
