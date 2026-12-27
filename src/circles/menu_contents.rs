@@ -146,7 +146,7 @@ pub fn finish(command: usize) -> bool {
     let session = SESSION.with(|s| std::mem::take(&mut *s.borrow_mut()));
     let path = command.checked_sub(FILE_BASE).and_then(|i| session.files.get(i)).cloned();
     if let Some(path) = path {
-        let _ = items::open(&path, app().controller.get());
+        items::launch(path, app().controller.get());
         true
     } else {
         false

@@ -15,7 +15,7 @@ use windows_sys::Win32::UI::Controls::{ImageList_GetIcon, HIMAGELIST, ILD_TRANSP
 use windows_sys::Win32::UI::Shell::{
     FOLDERID_Desktop, FOLDERID_Documents, FOLDERID_PublicDesktop, ILCreateFromPathW, ILFree, SHGetFileInfoW, SHGetIconOverlayIndexW,
     SHGetImageList, SHGetKnownFolderPath, SHOpenFolderAndSelectItems, ShellExecuteExW, IDO_SHGIOI_LINK, SEE_MASK_FLAG_LOG_USAGE,
-    SEE_MASK_NOCLOSEPROCESS, SHELLEXECUTEINFOW, SHFILEINFOW, SHGFI_DISPLAYNAME, SHGFI_LARGEICON, SHGFI_SYSICONINDEX,
+    SEE_MASK_NOASYNC, SEE_MASK_NOCLOSEPROCESS, SHELLEXECUTEINFOW, SHFILEINFOW, SHGFI_DISPLAYNAME, SHGFI_LARGEICON, SHGFI_SYSICONINDEX,
     SHGFI_USEFILEATTRIBUTES, SHIL_EXTRALARGE, SHIL_JUMBO,
 };
 use windows_sys::Win32::UI::WindowsAndMessaging::{DestroyIcon, HICON, SW_SHOWNORMAL};
@@ -32,9 +32,7 @@ pub struct Item {
     pub missing: bool,
     sys_index: i32,
     overlay: u32,
-    /// Cached icon rendered for `icon_px`.
     icon: HICON,
-    icon_px: i32,
 }
 
 /// Shell metadata for one path. Plain data so it can be produced on a worker thread.
@@ -78,47 +76,17 @@ pub fn query_meta(path: &Path) -> Meta {
 impl Item {
     pub fn placeholder(path: PathBuf) -> Item {
         let name = path.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_else(|| path.display().to_string());
-        Item { path, name, missing: false, sys_index: 0, overlay: 0, icon: std::ptr::null_mut(), icon_px: 0 }
+        Item { path, name, missing: false, sys_index: 0, overlay: 0, icon: std::ptr::null_mut() }
     }
 
     pub fn apply(&mut self, m: Meta) {
         if self.sys_index != m.sys_index || self.overlay != m.overlay {
-            self.release_icon(); // forces re-extraction on next paint
+            self.release_icon();
         }
         self.name = m.name;
         self.missing = m.missing;
         self.sys_index = m.sys_index;
         self.overlay = m.overlay;
-    }
-
-    #[allow(dead_code)]
-    pub fn load(path: PathBuf) -> Item {
-        let m = query_meta(&path);
-        let mut it = Item::placeholder(path);
-        it.apply(m);
-        it
-    }
-    /// Returns an icon for drawing at `px` pixels, extracting it from the shell's
-    /// system image list (the same icons Explorer shows, including the shortcut overlay).
-    pub fn icon(&mut self, px: i32) -> HICON {
-        if self.icon.is_null() || self.icon_px != px {
-            self.release_icon();
-            let list = if px <= 48 { SHIL_EXTRALARGE } else { SHIL_JUMBO };
-            let mut himl: *mut core::ffi::c_void = std::ptr::null_mut();
-            let hr = unsafe { SHGetImageList(list as i32, &IID_IIMAGELIST, &mut himl) };
-            if hr >= 0 && !himl.is_null() {
-                // An IImageList* may be used directly as an HIMAGELIST (documented interop).
-                let style = ILD_TRANSPARENT | (self.overlay << 8); // INDEXTOOVERLAYMASK
-                self.icon = unsafe { ImageList_GetIcon(himl as HIMAGELIST, self.sys_index, style) };
-                // SHGetImageList returned a COM reference, not a borrowed global list.
-                unsafe {
-                    use windows::core::Interface;
-                    drop(windows::core::IUnknown::from_raw(himl));
-                }
-            }
-            self.icon_px = px;
-        }
-        self.icon
     }
 
     /// Already loaded icon, without shell calls while preparing a drag preview.
@@ -133,13 +101,26 @@ impl Item {
         }
     }
 
-    pub fn set_icon(&mut self, mut icon: LoadedIcon, px: i32) {
-        if icon.0 != 0 {
-            self.release_icon();
-            self.icon = icon.0 as HICON;
-            self.icon_px = px;
-            icon.0 = 0; // ownership transferred to Item
-        }
+    pub fn set_icon(&mut self, mut icon: LoadedIcon) {
+        self.release_icon();
+        self.icon = icon.0 as HICON;
+        icon.0 = 0;
+    }
+}
+
+// Shell image-list access can block. Only call this from a COM-initialised worker.
+fn system_icon(meta: &Meta, px: i32) -> LoadedIcon {
+    let list = if px <= 48 { SHIL_EXTRALARGE } else { SHIL_JUMBO };
+    let mut himl: *mut core::ffi::c_void = std::ptr::null_mut();
+    let hr = unsafe { SHGetImageList(list as i32, &IID_IIMAGELIST, &mut himl) };
+    if hr < 0 || himl.is_null() {
+        return LoadedIcon(0);
+    }
+    unsafe {
+        use windows::core::Interface;
+        let _owner = windows::core::IUnknown::from_raw(himl);
+        let style = ILD_TRANSPARENT | (meta.overlay << 8);
+        LoadedIcon(ImageList_GetIcon(himl as HIMAGELIST, meta.sys_index, style) as usize)
     }
 }
 
@@ -278,6 +259,7 @@ fn run_ring_loader() {
                 }
                 let meta = query_meta(&p);
                 let icon = if hr >= 0 { sized_icon(&p, job.px) } else { LoadedIcon(0) };
+                let icon = if icon.0 == 0 && hr >= 0 { system_icon(&meta, job.px) } else { icon };
                 entries.push((p, meta, icon));
             }
             if current_ring_load(job.revision) {
@@ -305,13 +287,20 @@ pub fn spawn_loader(controller: HWND, paths: Vec<PathBuf>) {
         return;
     }
     let ctl = controller as usize; // HWND is not Send
-    std::thread::spawn(move || unsafe {
-        windows_sys::Win32::System::Com::CoInitializeEx(std::ptr::null(), windows_sys::Win32::System::Com::COINIT_APARTMENTTHREADED as u32);
-        let metas: Vec<(PathBuf, Meta)> = paths
+    let worker = std::thread::Builder::new().name("panel-icons".into()).spawn(move || unsafe {
+        let hr = windows_sys::Win32::System::Com::CoInitializeEx(
+            std::ptr::null(),
+            windows_sys::Win32::System::Com::COINIT_APARTMENTTHREADED as u32,
+        );
+        if hr < 0 {
+            return;
+        }
+        let metas: Vec<(PathBuf, Meta, LoadedIcon)> = paths
             .into_iter()
             .map(|p| {
                 let m = query_meta(&p);
-                (p, m)
+                let icon = system_icon(&m, 96);
+                (p, m, icon)
             })
             .collect();
         let raw = Box::into_raw(Box::new(metas));
@@ -321,7 +310,29 @@ pub fn spawn_loader(controller: HWND, paths: Vec<PathBuf>) {
         }
         windows_sys::Win32::System::Com::CoUninitialize();
     });
+    if let Err(error) = worker {
+        dlog!("panel icon worker failed: {error}");
+    }
 }
+/// Launch from the circles UI without waiting for a network target or a slow
+/// shell extension. The panel self-test still needs the synchronous PID result.
+pub fn launch(path: PathBuf, owner: HWND) {
+    let owner = owner as usize;
+    let worker = std::thread::Builder::new().name("shell-launch".into()).spawn(move || {
+        use windows_sys::Win32::System::Com::{CoInitializeEx, CoUninitialize, COINIT_APARTMENTTHREADED};
+        let hr = unsafe { CoInitializeEx(std::ptr::null(), COINIT_APARTMENTTHREADED as u32) };
+        if hr < 0 {
+            dlog!("launch COM initialization failed: {hr}");
+            return;
+        }
+        let _ = open(&path, owner as HWND);
+        unsafe { CoUninitialize() };
+    });
+    if let Err(error) = worker {
+        dlog!("launch worker failed: {error}");
+    }
+}
+
 /// Opens the item with its default shell verb, exactly like a double-click in Explorer.
 /// Returns the launched process id when the shell reports one (0 otherwise; e.g. a
 /// folder opened in an existing Explorer window or a DDE/COM activation).
@@ -332,7 +343,7 @@ pub fn open(path: &Path, owner: HWND) -> Result<u32, u32> {
     let dir = if is_link { None } else { path.parent().map(wide_path) };
     let mut sei: SHELLEXECUTEINFOW = unsafe { std::mem::zeroed() };
     sei.cbSize = std::mem::size_of::<SHELLEXECUTEINFOW>() as u32;
-    sei.fMask = SEE_MASK_NOCLOSEPROCESS | SEE_MASK_FLAG_LOG_USAGE;
+    sei.fMask = SEE_MASK_NOCLOSEPROCESS | SEE_MASK_FLAG_LOG_USAGE | SEE_MASK_NOASYNC;
     sei.hwnd = owner;
     sei.lpFile = file.as_ptr();
     sei.lpDirectory = dir.as_ref().map(|d| d.as_ptr()).unwrap_or(std::ptr::null());

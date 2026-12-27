@@ -72,7 +72,8 @@ const IDM_ALIGN: usize = 27;
 const DESKTOP_DEBOUNCE_MS: u32 = 250;
 
 struct State {
-    dirs: Vec<PathBuf>,
+    reader: RefCell<Option<desktop::Reader>>,
+    hidden: Cell<bool>,
     entries: RefCell<Vec<desktop::Entry>>,
     /// `[0]` is Recent, then one window per `Board::circles` entry, in order.
     windows: RefCell<Vec<CircleWin>>,
@@ -82,7 +83,6 @@ struct State {
 }
 
 thread_local! {
-    static DESKTOP_PENDING: Cell<bool> = const { Cell::new(false) };
     static REFRESH_PENDING: Cell<bool> = const { Cell::new(false) };
     static STATE: Cell<Option<&'static State>> = const { Cell::new(None) };
 }
@@ -94,15 +94,12 @@ fn state() -> Option<&'static State> {
 /// Lists the Desktop, starts watching it and shows every circle.
 pub fn start() {
     let t = diag::since_start_ms();
-    let dirs = desktop::desktop_dirs();
-    let entries = desktop::list(&dirs);
-    let watcher = desktop::Watcher::new(&dirs);
-    let n_entries = entries.len();
     let st: &'static State = Box::leak(Box::new(State {
-        dirs,
-        entries: RefCell::new(entries),
+        reader: RefCell::new(Some(desktop::Reader::start(app().controller.get() as usize))),
+        hidden: Cell::new(false),
+        entries: RefCell::new(Vec::new()),
         windows: RefCell::new(Vec::new()),
-        watcher: RefCell::new(Some(watcher)),
+        watcher: RefCell::new(None),
         dismissed: RefCell::new(Vec::new()),
     }));
     STATE.with(|s| s.set(Some(st)));
@@ -111,12 +108,13 @@ pub fn start() {
     rename::register_class();
     rebuild();
     let circles = app().board.try_borrow().map(|b| b.circles.len()).unwrap_or(0);
-    dlog!("METRIC circles_started circles={circles} desktop_entries={n_entries} ms={:.1}", diag::since_start_ms() - t);
+    dlog!("METRIC circles_started circles={circles} ms={:.1}", diag::since_start_ms() - t);
 }
 
 /// Destroys every circle window, the ring and the rename box; stops watching.
 pub fn shutdown() {
     let Some(st) = state() else { return };
+    st.reader.borrow_mut().take();
     launcher::close();
     ring::close_now();
     rename::cancel();
@@ -153,12 +151,17 @@ pub fn rebuild() {
             new.push(w);
         }
     }
-    let list: Vec<(HWND, Which)> = new.iter().map(|w| (w.hwnd, w.which)).collect();
+    let list: Vec<_> = new.iter().map(|w| (w.hwnd, w.which, w.host.clone())).collect();
     if let Ok(mut w) = st.windows.try_borrow_mut() {
         *w = new;
     }
-    for (h, which) in list {
+    for (h, which, host) in list {
         circle_win::render(h, which);
+        if st.hidden.get() {
+            host.hide(h);
+        } else {
+            host.reveal(h);
+        }
     }
     crate::dock::refresh();
 }
@@ -166,6 +169,7 @@ pub fn rebuild() {
 /// Explicit tray recovery: recreate missing windows, clamp positions and reveal the circles.
 pub fn show() {
     let Some(st) = state() else { return };
+    st.hidden.set(false);
     let missing = match st.windows.try_borrow() {
         Ok(windows) => windows.is_empty() || windows.iter().any(|w| unsafe { IsWindow(w.hwnd) } == 0),
         Err(_) => return,
@@ -187,6 +191,7 @@ pub fn show() {
 /// Hide desktop circles while leaving the always-on-top recovery dock available.
 pub fn hide() {
     let Some(st) = state() else { return };
+    st.hidden.set(true);
     ring::close_now();
     let list: Vec<(HWND, Rc<dyn DesktopHost>)> = match st.windows.try_borrow() {
         Ok(windows) => windows.iter().map(|w| (w.hwnd, w.host.clone())).collect(),
@@ -231,9 +236,7 @@ pub fn defer_refresh() {
 
 pub fn interaction_ended() {
     if !drag_active() {
-        if DESKTOP_PENDING.replace(false) {
-            refresh_desktop();
-        } else if REFRESH_PENDING.replace(false) {
+        if REFRESH_PENDING.replace(false) {
             refresh_all();
         }
         crate::app::schedule_trim();
@@ -256,6 +259,7 @@ pub fn refresh_all() {
         circle_win::render(h, which);
     }
     ring::refresh();
+    launcher::refresh_source();
     crate::dock::refresh();
 }
 
@@ -336,32 +340,34 @@ pub fn slots_for(target: Target) -> (Vec<SlotRef>, Vec<Suggestion>) {
 
 /// Kernel handles the message loop waits on (empty when the circles UI is not running).
 pub fn wait_handles() -> Vec<HANDLE> {
-    state().and_then(|st| st.watcher.try_borrow().ok().and_then(|w| w.as_ref().map(|w| w.handles().to_vec()))).unwrap_or_default()
+    state().and_then(|st| st.watcher.try_borrow().ok().and_then(|w| w.as_ref().map(|w| w.handles()))).unwrap_or_default()
 }
 
 /// Desktop folder handle `i` was signalled: re-arm it and re-list after a short pause.
 pub fn on_desktop_signal(i: usize) {
     let Some(st) = state() else { return };
-    if let Ok(w) = st.watcher.try_borrow() {
-        if let Some(w) = w.as_ref() {
-            w.rearm(i);
-        }
+    if let Some(w) = st.watcher.borrow_mut().as_mut() {
+        w.rearm(i);
     }
     unsafe { SetTimer(app().controller.get(), TIMER_DESKTOP, DESKTOP_DEBOUNCE_MS, None) };
 }
 
-/// `TIMER_DESKTOP` fired: re-list the Desktop and repaint.
+/// Request a fresh snapshot without waiting for a redirected Desktop.
 pub fn refresh_desktop() {
     let Some(st) = state() else { return };
     unsafe { KillTimer(app().controller.get(), TIMER_DESKTOP) };
-    if drag_active() {
-        DESKTOP_PENDING.set(true);
-        return;
+    if let Some(reader) = st.reader.borrow().as_ref() {
+        reader.request();
     }
-    let entries = desktop::list(&st.dirs);
-    dlog!("desktop changed: {} entries", entries.len());
-    if let Ok(mut e) = st.entries.try_borrow_mut() {
-        *e = entries;
+}
+
+pub fn desktop_ready() {
+    let Some(st) = state() else { return };
+    while let Some((watcher, entries)) = st.reader.borrow().as_ref().and_then(desktop::Reader::take) {
+        if let Some(watcher) = watcher {
+            *st.watcher.borrow_mut() = Some(watcher);
+        }
+        *st.entries.borrow_mut() = entries;
     }
     refresh_all();
 }

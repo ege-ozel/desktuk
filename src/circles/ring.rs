@@ -30,7 +30,7 @@ use super::suggest::Suggestion;
 use super::surface::Surface;
 use super::view::{self, SlotRef, Target};
 use crate::app::app;
-use crate::items::{self, Item, Meta};
+use crate::items::{self, Item};
 use crate::{diag, dlog, shell_menu, win};
 
 const CLASS: &str = "DeskTuk.Ring";
@@ -394,20 +394,41 @@ fn spawn_loader(paths: Vec<PathBuf>) {
         n.set(id);
         id
     });
-    let px = with(|r| {
-        for slot in &mut r.page {
-            if let SlotRef::Item(path) = &slot.r {
-                if paths.contains(path) {
-                    slot.load_id = request;
-                    slot.loaded = false;
-                }
+    let job = with(|r| (r.metrics.icon, pending_paths(&mut r.page, &paths, request)));
+    if let Some((px, paths)) = job {
+        if !paths.is_empty() {
+            items::spawn_ring_loader(app().controller.get(), paths, px, request);
+        }
+    }
+}
+
+// A newer job cancels the whole previous batch. Include unfinished slots even
+// when a shell notification asked to reload just one item.
+fn pending_paths(page: &mut [PageSlot], changed: &[PathBuf], request: u64) -> Vec<PathBuf> {
+    let mut paths = Vec::new();
+    for slot in page {
+        if let SlotRef::Item(path) = &slot.r {
+            if !slot.loaded || changed.contains(path) {
+                slot.load_id = request;
+                slot.loaded = false;
+                paths.push(path.clone());
             }
         }
-        r.metrics.icon
-    });
-    if let Some(px) = px {
-        items::spawn_ring_loader(app().controller.get(), paths, px, request);
     }
+    paths
+}
+
+#[test]
+fn single_change_keeps_inflight_icons_in_the_next_batch() {
+    let mut page = ["pending", "changed", "ready"].map(|name| PageSlot {
+        r: SlotRef::Item(PathBuf::from(name)),
+        item: None,
+        load_id: 1,
+        loaded: name != "pending",
+    });
+    let paths = pending_paths(&mut page, &[PathBuf::from("changed")], 2);
+    assert_eq!(paths, [PathBuf::from("pending"), PathBuf::from("changed")]);
+    assert_eq!(page.map(|slot| (slot.load_id, slot.loaded)), [(2, false), (2, false), (1, true)]);
 }
 
 pub fn apply_batch(batch: items::RingBatch) {
@@ -421,7 +442,7 @@ pub fn apply_batch(batch: items::RingBatch) {
                 if let Some(item) = &mut slot.item {
                     slot.loaded = true;
                     item.apply(meta);
-                    item.set_icon(icon, batch.px);
+                    item.set_icon(icon);
                     any = true;
                 }
             }
@@ -532,9 +553,7 @@ pub fn refresh() {
     }
 }
 
-/// Shell metadata from the loader thread for items on the current page.
-/// Re-query visible references when their files are deleted, recreated or updated,
-/// even when the board paths and ring slots have not changed.
+/// Re-query visible items affected by shell notifications.
 pub fn on_shell_change(change: &crate::watch::Change) {
     let paths = with(|r| {
         let mut paths: Vec<PathBuf> = r.page.iter().filter_map(|s| s.item.as_ref().map(|i| i.path.clone())).collect();
@@ -543,26 +562,6 @@ pub fn on_shell_change(change: &crate::watch::Change) {
     if let Some(paths) = paths {
         spawn_loader(paths);
     }
-}
-
-/// Shell metadata from the loader thread for items on the current page.
-pub fn apply_metas(metas: Vec<(PathBuf, Meta)>) {
-    with(|r| {
-        let mut any = false;
-        for (p, m) in metas {
-            if let Some(it) = r.page.iter_mut().filter_map(|s| s.item.as_mut()).find(|i| i.path == p) {
-                it.apply(m);
-                any = true;
-            }
-        }
-        if any && !closing(r) {
-            if r.press.is_some() {
-                super::defer_refresh();
-            } else {
-                redraw(r);
-            }
-        }
-    });
 }
 
 /// Builds `page` for the current `start`; returns the item paths whose metadata must load.
@@ -811,7 +810,7 @@ fn render(r: &mut Ring) {
             match (&s.r, s.item.as_mut()) {
                 (SlotRef::Item(_), Some(it)) => {
                     labels.push(it.name.clone());
-                    looks.push(SlotLook::Item { icon: it.icon(m.icon), dim: it.missing });
+                    looks.push(SlotLook::Item { icon: it.cached_icon(), dim: it.missing });
                 }
                 (SlotRef::Group(gi), _) => {
                     let ci = match r.target {
@@ -1315,7 +1314,7 @@ fn run(action: Action) {
         Action::None => {}
         Action::Open(p) => {
             close_now();
-            let _ = items::open(&p, app().controller.get());
+            items::launch(p, app().controller.get());
         }
         Action::Load(paths) => spawn_loader(paths),
         Action::Accept(s) => super::accept_suggestion(&s),
@@ -1452,7 +1451,7 @@ fn item_menu(target: Target, path: &std::path::Path, at: POINT) {
             entries.extend([(0, ""), (crate::desktop_view::MENU_ID, crate::desktop_view::MENU_LABEL)]);
             match super::popup(&entries, at) {
                 IDM_OPEN => {
-                    let _ = items::open(path, app().controller.get());
+                    items::launch(path.to_path_buf(), app().controller.get());
                 }
                 IDM_REMOVE_PLAIN => super::assign(&[path.to_path_buf()], None),
                 crate::desktop_view::MENU_ID => crate::desktop_view::toggle_from_menu(),

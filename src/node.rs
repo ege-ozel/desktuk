@@ -271,7 +271,7 @@ fn paint(hwnd: HWND) {
             }
             let ix = cell.left + (l.cell_w - l.icon) / 2;
             let iy = cell.top + l.pad / 2;
-            let icon = item.icon(l.icon);
+            let icon = item.cached_icon();
             if !icon.is_null() {
                 DrawIconEx(mem, ix, iy, icon, l.icon, l.icon, 0, std::ptr::null_mut(), DI_NORMAL);
             }
@@ -531,9 +531,6 @@ unsafe extern "system" fn wndproc(hwnd: HWND, msg: u32, wparam: WPARAM, lparam: 
             0
         }
         WM_DESTROY => {
-            for it in a.items.borrow_mut().iter_mut() {
-                it.release_icon();
-            }
             a.drag.set(None);
             a.tracking_leave.set(false);
             if a.node.get() == hwnd {

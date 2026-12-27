@@ -435,6 +435,25 @@ fn label(slot: &SlotRef, target: SearchTarget) -> String {
         _ => String::new(),
     }
 }
+pub fn refresh_source() {
+    let Some(target) = ACTIVE.with(|s| s.borrow().as_ref().and_then(|s| s.target)) else { return };
+    let base = refs(target);
+    let source = candidates(target, &base);
+    let changed = ACTIVE.with(|s| {
+        let mut state = s.borrow_mut();
+        let Some(s) = state.as_mut() else { return false };
+        if s.base == base && s.source == source {
+            return false;
+        }
+        s.base = base;
+        s.source = source;
+        true
+    });
+    if changed {
+        refresh();
+    }
+}
+
 fn refresh() {
     let Some((hwnd, edit, _)) = handles() else {
         return;
@@ -519,7 +538,7 @@ fn activate() {
     match selected {
         Some((_, SlotRef::Item(path))) => {
             close();
-            let _ = crate::items::open(&path, app().controller.get());
+            crate::items::launch(path, app().controller.get());
         }
         Some((SearchTarget::Circle(Target::Circle(ci)), SlotRef::Group(gi))) => navigate(Target::Group(ci, gi)),
         Some((SearchTarget::Circle(Target::Group(ci, _)), SlotRef::Back)) => navigate(Target::Circle(ci)),

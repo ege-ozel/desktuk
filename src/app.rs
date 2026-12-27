@@ -22,13 +22,14 @@ use crate::items::{self, Item};
 use crate::{diag, dlog, node, selftest, shell, tray, watch, win};
 
 pub const WM_APP_NODE_LOST: u32 = WM_APP + 1;
-/// Posted by the item loader thread; lparam is a raw Box<Vec<(PathBuf, items::Meta)>>.
+/// Posted by the item loader thread; lparam is a raw Box<Vec<(PathBuf, items::Meta, items::LoadedIcon)>>.
 pub const WM_APP_ITEMS_LOADED: u32 = WM_APP + 2;
 /// Shell change notification (SHChangeNotifyRegister, new delivery).
 pub const WM_APP_SHELL_CHANGE: u32 = WM_APP + 3;
 pub const WM_APP_RING_LOADED: u32 = WM_APP + 4;
 pub const WM_APP_TRAY: u32 = WM_APP + 5;
 pub const WM_APP_SHOW: u32 = WM_APP + 6;
+pub const WM_APP_DESKTOP_READY: u32 = WM_APP + 7;
 
 const TIMER_RECREATE: usize = 1;
 const TIMER_EXIT: usize = 2;
@@ -242,7 +243,17 @@ pub fn run() -> i32 {
     }
 
     // Configuration: command line > saved file > first-run defaults.
-    let saved = if args.selftest { None } else { config::load() };
+    let saved = if args.selftest {
+        None
+    } else {
+        match config::load() {
+            Ok(saved) => saved,
+            Err(error) => {
+                message_box(&format!("DeskTuk: desktuk.cfg\n{error}"), true);
+                return 1;
+            }
+        }
+    };
     let kind = args.host.or(saved.as_ref().map(|c| c.host)).unwrap_or(HostKind::Window);
     // The self-test drives the panel; everything else defaults to the circles UI.
     let ui = if args.selftest { Ui::Panel } else { args.ui.or(saved.as_ref().and_then(|c| c.ui)).unwrap_or(Ui::Circles) };
@@ -251,7 +262,9 @@ pub fn run() -> i32 {
         board.grid = 4;
     }
     let panel_items = saved.as_ref().map(|c| c.items.clone()).unwrap_or_default();
-    let paths: Vec<PathBuf> = if !args.items.is_empty() {
+    let paths: Vec<PathBuf> = if ui == Ui::Circles {
+        Vec::new()
+    } else if !args.items.is_empty() {
         args.items.clone()
     } else if let Some(c) = saved.as_ref().filter(|c| !c.items.is_empty()) {
         c.items.clone()
@@ -596,6 +609,10 @@ unsafe extern "system" fn controller_proc(hwnd: HWND, msg: u32, wparam: WPARAM, 
             on_node_lost();
             0
         }
+        WM_APP_DESKTOP_READY => {
+            circles::desktop_ready();
+            0
+        }
         WM_APP_RING_LOADED => {
             if lparam != 0 {
                 let batch = Box::from_raw(lparam as *mut items::RingBatch);
@@ -604,16 +621,13 @@ unsafe extern "system" fn controller_proc(hwnd: HWND, msg: u32, wparam: WPARAM, 
             0
         }
         WM_APP_ITEMS_LOADED => {
-            let metas = *Box::from_raw(lparam as *mut Vec<(PathBuf, items::Meta)>);
-            if a.ui == Ui::Circles {
-                circles::ring::apply_metas(metas);
-                return 0;
-            }
+            let metas = *Box::from_raw(lparam as *mut Vec<(PathBuf, items::Meta, items::LoadedIcon)>);
             {
                 let mut items = a.items.borrow_mut();
-                for (p, m) in metas {
+                for (p, m, icon) in metas {
                     if let Some(it) = items.iter_mut().find(|i| i.path == p) {
                         it.apply(m);
+                        it.set_icon(icon);
                     }
                 }
             } // borrow ends before any window call

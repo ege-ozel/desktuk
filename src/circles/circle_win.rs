@@ -119,7 +119,7 @@ pub fn create(which: Which, pos: (i32, i32)) -> Option<CircleWin> {
 }
 
 /// Paints `which` into `hwnd` (name + item count), moves it to its saved position
-/// (clamped to the nearest work area) and shows it. Uses a temporary surface: the
+/// (clamped to the nearest work area) without changing visibility. Uses a temporary surface: the
 /// system keeps the presented pixels, so nothing stays allocated here.
 pub fn render(hwnd: HWND, which: Which) {
     if is_pressed(hwnd) {
@@ -129,12 +129,11 @@ pub fn render(hwnd: HWND, which: Which) {
     let dpi = unsafe { GetDpiForWindow(hwnd) }.max(96);
     let m = geom::metrics(dpi);
     let recent_count = if which == Which::Recent { super::recent_paths().len() } else { 0 };
+    let default_pos = (which == Which::Recent).then(super::default_recent_pos);
     let (name, count, pos) = {
         let Ok(b) = app().board.try_borrow() else { return };
         match which {
-            Which::Recent => {
-                (crate::i18n::text("Recent").to_string(), recent_count, b.recent_pos.unwrap_or_else(super::default_recent_pos))
-            }
+            Which::Recent => (crate::i18n::text("Recent").to_string(), recent_count, b.recent_pos.or(default_pos).unwrap_or_default()),
             Which::User(ci) => match b.circles.get(ci) {
                 Some(c) => (c.name.clone(), view::circle_count(&b, ci), c.pos),
                 None => return,
@@ -147,7 +146,6 @@ pub fn render(hwnd: HWND, which: Which) {
     geom::mask_disc(s.pixels(), d, d, m.circle_d as f32 / 2.0);
     let (x, y) = clamp_to_work(pos, m.circle_d);
     s.present(hwnd, POINT { x, y });
-    unsafe { ShowWindow(hwnd, SW_SHOWNOACTIVATE) };
 }
 
 /// Keeps a `d`x`d` window at `pos` fully inside the nearest monitor's work area.
@@ -161,7 +159,7 @@ pub fn snap_to_work(pos: (i32, i32), d: i32, divisions: u8) -> (i32, i32) {
 }
 
 pub(super) fn work_area(pos: (i32, i32), d: i32) -> Option<(i32, i32, i32, i32)> {
-    let r = win::rect(pos.0, pos.1, pos.0 + d, pos.1 + d);
+    let r = win::rect(pos.0, pos.1, pos.0.saturating_add(d), pos.1.saturating_add(d));
     unsafe {
         let mon = MonitorFromRect(&r, MONITOR_DEFAULTTONEAREST);
         let mut mi: MONITORINFO = std::mem::zeroed();

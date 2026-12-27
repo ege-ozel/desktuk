@@ -270,6 +270,9 @@ pub fn ring(s: &mut Surface, dpi: u32, m: &Metrics, v: &RingView) {
             SlotLook::Item { icon, dim } => {
                 if !icon.is_null() {
                     unsafe { DrawIconEx(dc, ix, iy, icon, m.icon, m.icon, 0, std::ptr::null_mut(), DI_NORMAL) };
+                } else {
+                    let first = slot.label.chars().next().map(|c| c.to_uppercase().to_string()).unwrap_or_default();
+                    glyph(CENTER_BG, &first);
                 }
                 if dim {
                     label_color = SUBTEXT;

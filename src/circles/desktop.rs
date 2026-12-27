@@ -10,7 +10,7 @@ use std::time::UNIX_EPOCH;
 use windows_sys::Win32::Foundation::{HANDLE, INVALID_HANDLE_VALUE};
 use windows_sys::Win32::Storage::FileSystem::{
     FindCloseChangeNotification, FindFirstChangeNotificationW, FindNextChangeNotification, FILE_ATTRIBUTE_HIDDEN, FILE_ATTRIBUTE_SYSTEM,
-    FILE_NOTIFY_CHANGE_DIR_NAME, FILE_NOTIFY_CHANGE_FILE_NAME, FILE_NOTIFY_CHANGE_LAST_WRITE,
+    FILE_NOTIFY_CHANGE_ATTRIBUTES, FILE_NOTIFY_CHANGE_DIR_NAME, FILE_NOTIFY_CHANGE_FILE_NAME, FILE_NOTIFY_CHANGE_LAST_WRITE,
 };
 use windows_sys::Win32::UI::Shell::{FOLDERID_Desktop, FOLDERID_PublicDesktop};
 
@@ -44,7 +44,13 @@ pub fn recent(entries: &[Entry], board: &Board) -> Vec<PathBuf> {
 
 /// The user's and the public Desktop folder (whichever exist).
 pub fn desktop_dirs() -> Vec<PathBuf> {
-    [&FOLDERID_Desktop, &FOLDERID_PublicDesktop].into_iter().filter_map(items::known_folder).collect()
+    let mut dirs = Vec::new();
+    for path in [&FOLDERID_Desktop, &FOLDERID_PublicDesktop].into_iter().filter_map(items::known_folder) {
+        if !dirs.contains(&path) {
+            dirs.push(path);
+        }
+    }
+    dirs
 }
 
 /// Lists `dirs` (direct children only). Hidden and system entries are skipped, like
@@ -75,7 +81,8 @@ pub fn list(dirs: &[PathBuf]) -> Vec<Entry> {
 /// Kernel change notifications for the Desktop folders. The handles are waited on by the
 /// message loop (`MsgWaitForMultipleObjectsEx`), so watching costs no thread and no CPU.
 pub struct Watcher {
-    handles: Vec<HANDLE>,
+    // Kernel notification handles can move between threads. This owner closes each once.
+    handles: Vec<usize>,
 }
 
 impl Watcher {
@@ -87,26 +94,34 @@ impl Watcher {
                 FindFirstChangeNotificationW(
                     w.as_ptr(),
                     0,
-                    FILE_NOTIFY_CHANGE_FILE_NAME | FILE_NOTIFY_CHANGE_DIR_NAME | FILE_NOTIFY_CHANGE_LAST_WRITE,
+                    FILE_NOTIFY_CHANGE_FILE_NAME
+                        | FILE_NOTIFY_CHANGE_DIR_NAME
+                        | FILE_NOTIFY_CHANGE_LAST_WRITE
+                        | FILE_NOTIFY_CHANGE_ATTRIBUTES,
                 )
             };
             if h.is_null() || h == INVALID_HANDLE_VALUE {
                 dlog!("desktop watch failed for {}", d.display());
             } else {
-                handles.push(h);
+                handles.push(h as usize);
             }
         }
         Watcher { handles }
     }
 
-    pub fn handles(&self) -> &[HANDLE] {
-        &self.handles
+    pub fn handles(&self) -> Vec<HANDLE> {
+        self.handles.iter().map(|&h| h as HANDLE).collect()
     }
 
-    /// Re-arms handle `i` after it was signalled.
-    pub fn rearm(&self, i: usize) {
+    /// A failed rearm can leave a permanently signalled handle. Retire it
+    /// so the UI message loop can still dispatch input and timers.
+    pub fn rearm(&mut self, i: usize) {
         if let Some(&h) = self.handles.get(i) {
-            unsafe { FindNextChangeNotification(h) };
+            if unsafe { FindNextChangeNotification(h as HANDLE) } == 0 {
+                self.handles.remove(i);
+                unsafe { FindCloseChangeNotification(h as HANDLE) };
+                dlog!("desktop watch rearm failed");
+            }
         }
     }
 }
@@ -114,8 +129,54 @@ impl Watcher {
 impl Drop for Watcher {
     fn drop(&mut self) {
         for &h in &self.handles {
-            unsafe { FindCloseChangeNotification(h) };
+            unsafe { FindCloseChangeNotification(h as HANDLE) };
         }
+    }
+}
+
+pub struct Reader {
+    requests: std::sync::mpsc::SyncSender<()>,
+    results: std::sync::mpsc::Receiver<(Option<Watcher>, Vec<Entry>)>,
+}
+
+impl Reader {
+    pub fn start(controller: usize) -> Self {
+        Self::start_with(desktop_dirs, move || unsafe {
+            windows_sys::Win32::UI::WindowsAndMessaging::PostMessageW(controller as _, crate::app::WM_APP_DESKTOP_READY, 0, 0) != 0
+        })
+    }
+
+    fn start_with(directories: impl FnOnce() -> Vec<PathBuf> + Send + 'static, notify: impl Fn() -> bool + Send + 'static) -> Self {
+        use std::sync::mpsc;
+        let (requests, pending) = mpsc::sync_channel(1);
+        let (send, results) = mpsc::channel();
+        let worker = std::thread::Builder::new().name("desktop-reader".into()).spawn(move || {
+            let dirs = directories();
+            // Arm before the first scan so changes during enumeration trigger another scan.
+            let mut watcher = Some(Watcher::new(&dirs));
+            loop {
+                let entries = list(&dirs);
+                if send.send((watcher.take(), entries)).is_err() {
+                    break;
+                }
+                if !notify() || pending.recv().is_err() {
+                    break;
+                }
+            }
+        });
+        if let Err(error) = worker {
+            dlog!("desktop reader failed: {error}");
+        }
+        Self { requests, results }
+    }
+
+    pub fn request(&self) {
+        // A queued scan already covers all changes received before it starts.
+        let _ = self.requests.try_send(());
+    }
+
+    pub fn take(&self) -> Option<(Option<Watcher>, Vec<Entry>)> {
+        self.results.try_recv().ok()
     }
 }
 
@@ -127,6 +188,17 @@ mod tests {
 
     fn e(path: &str, stamp: u64) -> Entry {
         Entry { path: PathBuf::from(path), stamp }
+    }
+
+    #[test]
+    fn worker_delivers_watcher_once_and_refreshes_on_request() {
+        let (send, ready) = std::sync::mpsc::channel();
+        let reader = Reader::start_with(Vec::new, move || send.send(()).is_ok());
+        ready.recv_timeout(std::time::Duration::from_secs(3)).unwrap();
+        assert!(reader.take().unwrap().0.is_some());
+        reader.request();
+        ready.recv_timeout(std::time::Duration::from_secs(3)).unwrap();
+        assert!(reader.take().unwrap().0.is_none());
     }
 
     #[test]

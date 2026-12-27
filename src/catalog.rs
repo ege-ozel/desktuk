@@ -377,7 +377,7 @@ fn activate(scopes_only: bool) {
         }
         Some(Row::File(path)) if !scopes_only => {
             hide_popup();
-            let _ = crate::items::open(&path, app().controller.get());
+            crate::items::launch(path, app().controller.get());
         }
         _ => {}
     }

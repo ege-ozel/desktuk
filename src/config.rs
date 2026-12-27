@@ -139,9 +139,18 @@ pub fn config_path() -> Option<PathBuf> {
     std::env::var_os("APPDATA").map(|d| PathBuf::from(d).join("DeskTuk").join("desktuk.cfg"))
 }
 
-pub fn load() -> Option<Config> {
-    let text = std::fs::read_to_string(config_path()?).ok()?;
-    Some(parse_config(&text))
+pub fn load() -> std::io::Result<Option<Config>> {
+    let Some(path) = config_path() else { return Ok(None) };
+    decode_load(std::fs::read_to_string(path))
+}
+
+// Only a missing file is a first run. Never replace an unreadable configuration with defaults.
+fn decode_load(text: std::io::Result<String>) -> std::io::Result<Option<Config>> {
+    match text {
+        Ok(text) => Ok(Some(parse_config(text.trim_start_matches('\u{feff}')))),
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(None),
+        Err(error) => Err(error),
+    }
 }
 
 /// Parses the configuration text. Unknown keys and malformed lines are ignored.
@@ -194,14 +203,56 @@ pub fn save(c: &Config) -> std::io::Result<()> {
     if let Some(dir) = path.parent() {
         std::fs::create_dir_all(dir)?;
     }
-    // Write-then-rename so a crash never leaves a truncated file.
-    let tmp = path.with_extension("cfg.tmp");
-    std::fs::write(&tmp, render_config(c))?;
-    std::fs::rename(&tmp, &path)
+    replace_config(&path, &render_config(c))
 }
+
+fn replace_config(path: &std::path::Path, text: &str) -> std::io::Result<()> {
+    use std::io::Write;
+    use std::sync::atomic::{AtomicUsize, Ordering};
+    static NEXT: AtomicUsize = AtomicUsize::new(0);
+    // Never truncate an existing temporary file, even with multiple instances.
+    let id = NEXT.fetch_add(1, Ordering::Relaxed);
+    let tmp = path.with_extension(format!("cfg.{}.{id}.tmp", std::process::id()));
+    let mut file = std::fs::File::create_new(&tmp)?;
+    let written = file.write_all(text.as_bytes()).and_then(|()| file.sync_all());
+    drop(file);
+    let result = written.and_then(|()| std::fs::rename(&tmp, path));
+    if result.is_err() {
+        let _ = std::fs::remove_file(&tmp);
+    }
+    result
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn config_replacement_preserves_unrelated_temporary_files() {
+        let dir = std::env::temp_dir().join(format!("desktuk-config-{}", std::process::id()));
+        std::fs::create_dir(&dir).unwrap();
+        let path = dir.join("desktuk.cfg");
+        let other = path.with_extension("cfg.tmp");
+        std::fs::write(&other, "unrelated").unwrap();
+        replace_config(&path, "old").unwrap();
+        replace_config(&path, "new").unwrap();
+        assert_eq!(std::fs::read_to_string(&path).unwrap(), "new");
+        assert_eq!(std::fs::read_to_string(&other).unwrap(), "unrelated");
+        std::fs::remove_file(other).unwrap();
+        std::fs::remove_file(path).unwrap();
+        std::fs::remove_dir(dir).unwrap();
+    }
+
+    #[test]
+    fn unreadable_config_is_not_a_first_run() {
+        use std::io::ErrorKind;
+        for kind in [ErrorKind::InvalidData, ErrorKind::PermissionDenied] {
+            assert_eq!(decode_load(Err(kind.into())).unwrap_err().kind(), kind);
+        }
+        assert_eq!(decode_load(Err(ErrorKind::NotFound.into())).unwrap(), None);
+        let saved = decode_load(Ok("\u{feff}host=owned".into())).unwrap().unwrap();
+        assert_eq!(saved.host, HostKind::Owned);
+    }
 
     #[test]
     fn parses_positions() {
