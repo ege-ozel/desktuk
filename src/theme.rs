@@ -13,6 +13,20 @@ pub const MINT: u32 = win::rgb(113, 216, 194);
 pub const TEXT: u32 = win::rgb(236, 242, 248);
 pub const MUTED: u32 = win::rgb(148, 168, 188);
 
+/// Selectable circle rims: Turkish name, English name, colour. 0 is the default.
+pub const CIRCLE_COLORS: [(&str, &str, u32); 6] = [
+    ("Mavi", "Blue", ACCENT),
+    ("Turkuaz", "Teal", MINT),
+    ("Kehribar", "Amber", win::rgb(242, 190, 92)),
+    ("Gül", "Rose", win::rgb(240, 130, 150)),
+    ("Mor", "Violet", win::rgb(180, 148, 255)),
+    ("Yeşil", "Green", win::rgb(140, 210, 120)),
+];
+
+pub fn circle_color(index: u8) -> u32 {
+    CIRCLE_COLORS.get(index as usize).unwrap_or(&CIRCLE_COLORS[0]).2
+}
+
 /// Retain the user's Windows text size; use a consistent installed UI family.
 pub fn font(dpi: u32, semibold: bool, percent: i32) -> HFONT {
     let mut lf: LOGFONTW = unsafe { std::mem::zeroed() };

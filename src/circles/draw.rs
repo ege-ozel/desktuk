@@ -70,17 +70,24 @@ fn fill_rect(dc: HDC, r: &RECT, color: u32) {
 }
 
 fn fill_disc(s: &mut Surface, r: &RECT, color: u32) {
+    fill_round(s, r, (r.right - r.left) as f32 / 2.0, color);
+}
+
+/// Anti-aliased rounded rectangle; a square with `radius` = half its side is a disc.
+fn fill_round(s: &mut Surface, r: &RECT, radius: f32, color: u32) {
     let (w, h) = (s.w, s.h);
     let cx = (r.left + r.right) as f32 / 2.0;
     let cy = (r.top + r.bottom) as f32 / 2.0;
-    let radius = (r.right - r.left) as f32 / 2.0;
+    let (half_w, half_h) = ((r.right - r.left) as f32 / 2.0 - radius, (r.bottom - r.top) as f32 / 2.0 - radius);
     // COLORREF is 0x00BBGGRR; DIB pixels are 0xAARRGGBB.
     let rgb = ((color & 0xff) << 16) | (color & 0xff00) | ((color >> 16) & 0xff);
     // Flush pending GDI text/fills before accessing the shared DIB.
     let pixels = s.pixels();
     for y in r.top.max(0)..r.bottom.min(h) {
         for x in r.left.max(0)..r.right.min(w) {
-            let a = geom::coverage(x as f32 + 0.5 - cx, y as f32 + 0.5 - cy, radius) as u32;
+            let dx = ((x as f32 + 0.5 - cx).abs() - half_w).max(0.0);
+            let dy = ((y as f32 + 0.5 - cy).abs() - half_h).max(0.0);
+            let a = geom::coverage(dx, dy, radius) as u32;
             let index = (y * w + x) as usize;
             let previous = pixels[index];
             let channel = |shift: u32| ((((rgb >> shift) & 0xff) * a + ((previous >> shift) & 0xff) * (255 - a) + 127) / 255) << shift;
@@ -106,11 +113,11 @@ fn square(cx: i32, cy: i32, side: i32) -> RECT {
 }
 
 /// A closed circle: accent rim, name (up to two lines) and the item count.
-pub fn circle(s: &mut Surface, dpi: u32, name: &str, count: usize, locked: bool) {
+pub fn circle(s: &mut Surface, dpi: u32, name: &str, count: usize, locked: bool, accent: u32) {
     let dc = s.dc();
     let d = s.w;
     let sc = |v| win::scale(v, dpi);
-    fill_rect(dc, &win::rect(0, 0, d, d), ACCENT);
+    fill_rect(dc, &win::rect(0, 0, d, d), accent);
     let rim = sc(3).max(2);
     if locked {
         // Static diagonal teal/accent rim: drawn only when the circle changes.
@@ -119,7 +126,7 @@ pub fn circle(s: &mut Surface, dpi: u32, name: &str, count: usize, locked: bool)
             for x in 0..d {
                 let t = (x + y) as u32 * 255 / (2 * (d - 1)) as u32;
                 let a = crate::theme::MINT;
-                let b = crate::theme::ACCENT;
+                let b = accent;
                 let channel = |shift: u32| (((a >> shift) & 255) * (255 - t) + ((b >> shift) & 255) * t + 127) / 255;
                 pixels[(y * d + x) as usize] = 0xff00_0000 | channel(0) << 16 | channel(8) << 8 | channel(16);
             }
@@ -192,6 +199,7 @@ pub struct RingView<'a> {
     pub hover: Option<usize>,
     pub recent: bool,
     pub insertion: Option<(usize, bool)>,
+    pub accent: u32,
 }
 
 /// An open ring: rim, centre disc with title/subtitle, and up to `PER_PAGE` slots.
@@ -201,10 +209,10 @@ pub fn ring(s: &mut Surface, dpi: u32, m: &Metrics, v: &RingView) {
     let c = size / 2;
     let sc = |x| win::scale(x, dpi);
     let bg = if v.recent { RECENT_BG } else { CIRCLE_BG };
-    fill_rect(dc, &win::rect(0, 0, size, size), ACCENT);
+    fill_rect(dc, &win::rect(0, 0, size, size), v.accent);
     let rim = sc(3).max(2);
     fill_disc(s, &win::rect(rim, rim, size - rim, size - rim), bg);
-    fill_disc(s, &square(c, c, m.circle_d), ACCENT);
+    fill_disc(s, &square(c, c, m.circle_d), v.accent);
     fill_disc(s, &square(c, c, m.circle_d - sc(4)), CENTER_BG);
     unsafe { SetBkMode(dc, TRANSPARENT as i32) };
     let bold = Font::new(dpi, true, 100);
@@ -257,7 +265,7 @@ pub fn ring(s: &mut Surface, dpi: u32, m: &Metrics, v: &RingView) {
         let (dx, dy) = geom::slot_center(m, k);
         let b = square(c + dx, c + dy, m.slot);
         if v.hover == Some(k) {
-            fill_rect(dc, &b, HOVER);
+            fill_round(s, &b, sc(10) as f32, HOVER);
         }
         let ix = b.left + (m.slot - m.icon) / 2;
         let iy = b.top + sc(3);
@@ -329,7 +337,7 @@ mod tests {
         for dpi in [96, 120, 144, 192] {
             let d = geom::metrics(dpi).circle_d;
             let mut surface = Surface::new(d, d).expect("native test DIB");
-            circle(&mut surface, dpi, "APPS", 4, false);
+            circle(&mut surface, dpi, "APPS", 4, false, ACCENT);
             let to_bgra = |c: u32| ((c & 0xff) << 16) | (c & 0xff00) | ((c >> 16) & 0xff);
             let accent = to_bgra(ACCENT);
             let background = to_bgra(CIRCLE_BG);
@@ -356,13 +364,22 @@ mod tests {
             let m = geom::metrics(dpi);
             let mut normal = Surface::new(m.circle_d, m.circle_d).unwrap();
             let mut locked = Surface::new(m.circle_d, m.circle_d).unwrap();
-            circle(&mut normal, dpi, "Music", 4, false);
-            circle(&mut locked, dpi, "Music", 4, true);
+            circle(&mut normal, dpi, "Music", 4, false, ACCENT);
+            circle(&mut locked, dpi, "Music", 4, true, ACCENT);
             assert_ne!(normal.pixels(), locked.pixels());
             let side = m.ring_r * 2;
             let mut a = Surface::new(side, side).unwrap();
             let mut b = Surface::new(side, side).unwrap();
-            let mut v = RingView { title: "Title", subtitle: "4", search: None, slots: &[], hover: None, recent: false, insertion: None };
+            let mut v = RingView {
+                title: "Title",
+                subtitle: "4",
+                search: None,
+                slots: &[],
+                hover: None,
+                recent: false,
+                insertion: None,
+                accent: ACCENT,
+            };
             ring(&mut a, dpi, &m, &v);
             v.recent = true;
             ring(&mut b, dpi, &m, &v);
@@ -383,11 +400,11 @@ mod tests {
         let m = geom::metrics(dpi);
         let d = m.circle_d;
         let mut s = Surface::new(d, d).unwrap();
-        circle(&mut s, dpi, "Kitaplar ve Dergiler", 128, false);
+        circle(&mut s, dpi, "Kitaplar ve Dergiler", 128, false, ACCENT);
         geom::mask_disc(s.pixels(), d as usize, d as usize, d as f32 / 2.0);
         save_bmp(&std::env::temp_dir().join("desktuk-preview-circle.bmp"), s.pixels(), d as usize, d as usize);
 
-        circle(&mut s, dpi, "Music", 128, true);
+        circle(&mut s, dpi, "Music", 128, true, ACCENT);
         geom::mask_disc(s.pixels(), d as usize, d as usize, d as f32 / 2.0);
         save_bmp(&std::env::temp_dir().join("desktuk-preview-locked.bmp"), s.pixels(), d as usize, d as usize);
 
@@ -411,6 +428,7 @@ mod tests {
                 hover: Some(5),
                 recent: false,
                 insertion: None,
+                accent: ACCENT,
             },
         );
         geom::mask_disc(r.pixels(), size as usize, size as usize, m.ring_r as f32);

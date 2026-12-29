@@ -917,6 +917,10 @@ fn render(r: &mut Ring) {
         app().board.try_borrow().map(|b| view::title(&b, r.target)).unwrap_or_default()
     };
     let sub = subtitle(r);
+    let color = match r.target {
+        Target::Circle(ci) | Target::Group(ci, _) => app().board.try_borrow().ok().and_then(|b| b.circles.get(ci).map(|c| c.color)),
+        Target::Recent => None,
+    };
     let views: Vec<SlotView> = labels.iter().zip(looks).map(|(l, look)| SlotView { label: l, look }).collect();
     draw::ring(
         &mut r.surface,
@@ -930,6 +934,7 @@ fn render(r: &mut Ring) {
             hover: r.hover.or_else(|| r.press.is_none().then_some(r.selected).flatten()),
             recent: r.target == Target::Recent,
             insertion: r.press.as_ref().filter(|p| p.active).and(r.hover).map(|k| (k, r.drop_after)),
+            accent: crate::theme::circle_color(color.unwrap_or(0)),
         },
     );
     let size = r.surface.w as usize;

@@ -134,20 +134,20 @@ pub fn render(hwnd: HWND, which: Which) {
     let dpi = unsafe { GetDpiForWindow(hwnd) }.max(96);
     let m = geom::metrics(dpi);
     let recent_count = if which == Which::Recent { super::recent_paths().len() } else { 0 };
-    let (name, count, pos) = {
+    let (name, count, pos, color) = {
         let Ok(b) = app().board.try_borrow() else { return };
         match which {
             Which::Recent => {
-                (crate::i18n::text("Recent").to_string(), recent_count, b.recent_pos.unwrap_or_else(super::default_recent_pos))
+                (crate::i18n::text("Recent").to_string(), recent_count, b.recent_pos.unwrap_or_else(super::default_recent_pos), 0)
             }
             Which::User(ci) => match b.circles.get(ci) {
-                Some(c) => (c.name.clone(), view::circle_count(&b, ci), c.pos),
+                Some(c) => (c.name.clone(), view::circle_count(&b, ci), c.pos, c.color),
                 None => return,
             },
         }
     };
     let Some(mut s) = Surface::new(m.circle_d, m.circle_d) else { return };
-    draw::circle(&mut s, dpi, &name, count, crate::dock::locked());
+    draw::circle(&mut s, dpi, &name, count, crate::dock::locked(), crate::theme::circle_color(color));
     let d = m.circle_d as usize;
     geom::mask_disc(s.pixels(), d, d, m.circle_d as f32 / 2.0);
     let (x, y) = clamp_to_work(pos, m.circle_d);

@@ -19,7 +19,7 @@ fn docs_native_export() {
         ["Mix notes.ico", "Mixer preset.ico", "Summer mix.ico", "Session.ico", "Artwork.ico", "Reference.ico", "Readme.ico", "Master.ico"];
     let files = ["text-documents", "folder", "music", "archive", "pictures", "web", "documents", "movies"];
     let dpi = 192;
-    let m = geom::desktop_metrics(dpi, win::scale(48, dpi), win::scale(700, dpi));
+    let m = geom::desktop_metrics(dpi, win::scale(48, dpi), win::scale(700, dpi), geom::PER_PAGE);
     let icons: Vec<PreviewIcon> = files
         .iter()
         .map(|name| {
@@ -45,6 +45,7 @@ fn docs_native_export() {
             hover: Some(0),
             recent: false,
             insertion: None,
+            accent: draw::ACCENT,
         },
     );
     let side = ring.w as usize;
@@ -56,7 +57,7 @@ fn docs_native_export() {
     composite(&mut canvas, w, h, &mut ring, 180 + pad, 120 + pad);
     let mut circle = Surface::new(m.circle_d, m.circle_d).expect("circle surface");
     for (x, y, label, count) in [(36, 120, "Recent", 12), (60, 1210, "Apps", 5)] {
-        draw::circle(&mut circle, dpi, label, count, false);
+        draw::circle(&mut circle, dpi, label, count, false, draw::ACCENT);
         let d = circle.w as usize;
         geom::mask_disc(circle.pixels(), d, d, d as f32 / 2.0);
         composite(&mut canvas, w, h, &mut circle, x + pad, y + pad);
@@ -95,6 +96,7 @@ fn docs_native_export() {
             hover: Some(0),
             recent: false,
             insertion: None,
+            accent: draw::ACCENT,
         },
     );
     geom::mask_disc(ring.pixels(), side, side, m.ring_r as f32);

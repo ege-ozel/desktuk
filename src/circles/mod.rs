@@ -67,6 +67,8 @@ const IDM_GRID_4: usize = 24;
 const IDM_GRID_6: usize = 25;
 const IDM_GRID_8: usize = 26;
 const IDM_ALIGN: usize = 27;
+const IDM_COLOR: usize = 40;
+const IDM_COLOR_FIRST: usize = 41;
 
 /// A download or copy can fire several folder events in a row; re-list once they settle.
 const DESKTOP_DEBOUNCE_MS: u32 = 250;
@@ -465,6 +467,11 @@ pub fn dismiss_suggestion(s: &Suggestion) {
 /// A context menu owned by the hidden controller window (so no circle needs activation).
 /// An id of 0 adds a separator. Returns the chosen id or 0.
 pub fn popup(entries: &[(usize, &str)], at: POINT) -> usize {
+    popup_coloured(entries, at, 0)
+}
+
+/// `popup` with the colour submenu checking `current_color`.
+fn popup_coloured(entries: &[(usize, &str)], at: POINT, current_color: u8) -> usize {
     menu_contents::reset();
     unsafe {
         let m = CreatePopupMenu();
@@ -491,6 +498,17 @@ pub fn popup(entries: &[(usize, &str)], at: POINT) -> usize {
                         AppendMenuW(submenu, MF_STRING, command, win::wide(crate::i18n::text(caption)).as_ptr());
                     }
                     if AppendMenuW(m, MF_POPUP, submenu as usize, win::wide(crate::i18n::text(label)).as_ptr()) == 0 {
+                        DestroyMenu(submenu);
+                    }
+                }
+            } else if id == IDM_COLOR {
+                let submenu = CreatePopupMenu();
+                if !submenu.is_null() {
+                    for (index, (tr, en, _)) in crate::theme::CIRCLE_COLORS.iter().enumerate() {
+                        let flags = MF_STRING | if index == current_color as usize { MF_CHECKED } else { 0 };
+                        AppendMenuW(submenu, flags, IDM_COLOR_FIRST + index, win::wide(crate::i18n::choose(tr, en)).as_ptr());
+                    }
+                    if AppendMenuW(m, MF_POPUP, submenu as usize, win::wide(crate::i18n::choose("Renk", "Colour")).as_ptr()) == 0 {
                         DestroyMenu(submenu);
                     }
                 }
@@ -583,10 +601,15 @@ pub fn circle_menu(which: Which, at: POINT) {
     let mut entries = vec![(IDM_NEW_CIRCLE, "&New circle")];
     if let Which::User(_) = which {
         entries.push((IDM_SORT, "Sırala"));
+        entries.push((IDM_COLOR, "Renk"));
         entries.extend([(IDM_NEW_GROUP, "New &group"), (IDM_RENAME, "&Rename..."), (IDM_DELETE, "&Delete circle")]);
     }
     entries.extend(global_entries());
-    circle_command(which, popup(&entries, at));
+    let color = match which {
+        Which::User(ci) => app().board.try_borrow().ok().and_then(|b| b.circles.get(ci).map(|c| c.color)).unwrap_or(0),
+        Which::Recent => 0,
+    };
+    circle_command(which, popup_coloured(&entries, at, color));
 }
 
 fn global_entries() -> Vec<(usize, &'static str)> {
@@ -665,6 +688,15 @@ fn circle_command(which: Which, command: usize) {
             app().save_config();
         }
         (IDM_ALIGN, _) => align::now(),
+        (command, Which::User(ci)) if (IDM_COLOR_FIRST..IDM_COLOR_FIRST + crate::theme::CIRCLE_COLORS.len()).contains(&command) => {
+            if let Ok(mut b) = app().board.try_borrow_mut() {
+                if let Some(c) = b.circles.get_mut(ci) {
+                    c.color = (command - IDM_COLOR_FIRST) as u8;
+                }
+            }
+            app().save_config();
+            refresh_all();
+        }
         (IDM_EXIT, _) => crate::app::quit(),
         (crate::desktop_view::MENU_ID, _) => crate::desktop_view::toggle_from_menu(),
         _ => {}

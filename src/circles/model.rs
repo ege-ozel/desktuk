@@ -22,6 +22,8 @@ pub struct Circle {
     pub name: String,
     /// Top-left of the circle window in screen pixels.
     pub pos: (i32, i32),
+    /// Index into `theme::CIRCLE_COLORS`.
+    pub color: u8,
     pub items: Vec<PathBuf>,
     pub groups: Vec<Group>,
 }
@@ -136,7 +138,7 @@ impl Board {
     /// Appends a circle and returns its index. The name is cleaned and made unique.
     pub fn add_circle(&mut self, name: &str, pos: (i32, i32)) -> usize {
         let name = self.unique_circle_name(name, None);
-        self.circles.push(Circle { name, pos, items: Vec::new(), groups: Vec::new() });
+        self.circles.push(Circle { name, pos, color: 0, items: Vec::new(), groups: Vec::new() });
         self.circles.len() - 1
     }
 
@@ -351,8 +353,13 @@ impl Board {
                 let y = f.next().and_then(|v| v.trim().parse().ok()).unwrap_or(0);
                 match self.find_circle(&name) {
                     Some(ci) => self.circles[ci].pos = (x, y),
-                    None => self.circles.push(Circle { name, pos: (x, y), items: Vec::new(), groups: Vec::new() }),
+                    None => self.circles.push(Circle { name, pos: (x, y), color: 0, items: Vec::new(), groups: Vec::new() }),
                 }
+            }
+            "color" => {
+                let Some((c, n)) = value.rsplit_once('|') else { return true };
+                let ci = self.circle_or_create(c);
+                self.circles[ci].color = n.trim().parse().unwrap_or(0);
             }
             "group" => {
                 let Some((c, g)) = value.split_once('|') else { return true };
@@ -403,7 +410,7 @@ impl Board {
         match self.find_circle(&name) {
             Some(ci) => ci,
             None => {
-                self.circles.push(Circle { name, pos: (0, 0), items: Vec::new(), groups: Vec::new() });
+                self.circles.push(Circle { name, pos: (0, 0), color: 0, items: Vec::new(), groups: Vec::new() });
                 self.circles.len() - 1
             }
         }
@@ -439,6 +446,9 @@ impl Board {
         }
         for c in &self.circles {
             s += &format!("circle={}|{}|{}\n", c.name, c.pos.0, c.pos.1);
+            if c.color != 0 {
+                s += &format!("color={}|{}\n", c.name, c.color);
+            }
             for g in &c.groups {
                 s += &format!("group={}|{}\n", c.name, g.name);
             }
@@ -463,6 +473,15 @@ impl Board {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn circle_colour_round_trips_and_default_adds_no_line() {
+        let plain = parse("circle=Music|1|2\n");
+        assert!(!plain.render().contains("color="));
+        let coloured = parse("circle=Music|1|2\ncolor=Music|3\n");
+        assert_eq!(coloured.circles[0].color, 3);
+        assert_eq!(parse(&coloured.render()), coloured);
+    }
 
     fn p(s: &str) -> PathBuf {
         PathBuf::from(s)
