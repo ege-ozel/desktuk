@@ -9,14 +9,35 @@ use crate::{app::app, dlog};
 
 pub const ID: i32 = 1;
 pub const LABEL: &str = "Ctrl+Alt+D";
+/// Brings the circles in front of other windows, and sends them back.
+pub const FRONT_ID: i32 = 2;
+pub const FRONT_LABEL: &str = "Ctrl+Alt+Space";
 
 thread_local! {
     static REGISTERED: Cell<bool> = const { Cell::new(false) };
+    static FRONT_REGISTERED: Cell<bool> = const { Cell::new(false) };
 }
 
 /// Whether Windows granted the shortcut; another application may own it.
 pub fn registered() -> bool {
     REGISTERED.get()
+}
+
+pub fn front_registered() -> bool {
+    FRONT_REGISTERED.get()
+}
+
+pub fn register_front() {
+    if app().args.allow_multiple {
+        return;
+    }
+    let owner: HWND = app().controller.get();
+    let space = u32::from(windows_sys::Win32::UI::Input::KeyboardAndMouse::VK_SPACE);
+    if unsafe { RegisterHotKey(owner, FRONT_ID, MOD_CONTROL | MOD_ALT | MOD_NOREPEAT, space) } != 0 {
+        FRONT_REGISTERED.set(true);
+    } else {
+        dlog!("front shortcut unavailable: {}", unsafe { windows_sys::Win32::Foundation::GetLastError() });
+    }
 }
 
 pub fn apply(enabled: bool) {

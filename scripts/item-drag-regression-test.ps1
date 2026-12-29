@@ -153,7 +153,7 @@ try {
     $farX=$work.right-$d-80
     $recentX=$work.left+30; $recentY=$work.bottom-$d-30
     $config=@('host=window','ui=circles','grid=3',"recent=$recentX|$recentY",
-        "circle=Source|$sx|$sy",'group=Source|Group',"circle=Near|$nearX|$sy",
+        'circles_on_top=1',"circle=Source|$sx|$sy",'group=Source|Group',"circle=Near|$nearX|$sy",
         "circle=Far|$farX|$sy","citem=Source||$file")
     Set-Content -LiteralPath $cfg -Value ($config -join "`n") -Encoding UTF8
     $p=Start-Fixture $log

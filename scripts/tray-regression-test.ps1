@@ -80,7 +80,7 @@ try {
     Set-Content -LiteralPath $file -Value 'fixture' -Encoding utf8
     $cfg = Join-Path $root 'DeskTuk/desktuk.cfg'
     Set-Content -LiteralPath $cfg -Encoding utf8 -Value "host=window`nui=circles`nx=300`ny=300`nitem=$file`nrecent=99999|99999`n"
-    if ($Topmost) { Add-Content -LiteralPath $cfg -Encoding utf8 -Value 'always_on_top=1' }
+    Add-Content -LiteralPath $cfg -Encoding utf8 -Value 'circles_on_top=1'
     $fileHash = (Get-FileHash -LiteralPath $file).Hash
     $configHash = (Get-FileHash -LiteralPath $cfg).Hash
     $hideBefore = (Get-ItemProperty -LiteralPath 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Explorer\Advanced' -ErrorAction SilentlyContinue).HideIcons

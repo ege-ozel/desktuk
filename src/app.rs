@@ -312,6 +312,7 @@ pub fn run() -> i32 {
         crate::dock::create();
         let shortcut = a.board.borrow().search_hotkey;
         crate::hotkey::apply(shortcut);
+        crate::hotkey::register_front();
     } else {
         node::register_class();
         if let Err(e) = node::create() {
@@ -600,6 +601,10 @@ unsafe extern "system" fn controller_proc(hwnd: HWND, msg: u32, wparam: WPARAM, 
         }
         WM_APP_TRAY => {
             tray::on_message(hwnd, wparam, lparam);
+            0
+        }
+        WM_HOTKEY if wparam == crate::hotkey::FRONT_ID as usize => {
+            circles::toggle_front();
             0
         }
         WM_HOTKEY if wparam == crate::hotkey::ID as usize => {

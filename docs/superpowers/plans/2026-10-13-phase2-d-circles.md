@@ -2210,3 +2210,13 @@ Not included: automatic extension rules (direction C's second half).
 - [x] Scripts wait for the dwell; the neighbour fixture is clear of the smaller ring.
 - [x] fmt, release Clippy, tests; circles, open-circle-drag, item-drag, all-search scripts.
       Not run locally: tray, installer and integration scripts (would touch the installed app).
+
+### D82 - circles behind by default, shortcut to the front
+
+Owner: always-in-front gets in the way.
+
+- [x] Circles use the desktop-level window policy by default; dock and open ring stay topmost.
+- [x] Ctrl+Alt+Space summons them; again, or a switch to another window, sends them back.
+- [x] Settings "Circles always on top" (`circles_on_top=1`); the legacy `always_on_top` is ignored.
+- [x] Topmost fixtures opt in; the circles script checks the shortcut toggle.
+- [ ] Physical check: cover, Win+D, summon, switch app, open an item.

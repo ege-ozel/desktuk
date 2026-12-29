@@ -63,7 +63,7 @@ impl Default for Board {
             dock_pos: None,
             dock_edge: None,
             grid: 0,
-            always_on_top: true,
+            always_on_top: false,
             search_hotkey: true,
         }
     }
@@ -330,8 +330,9 @@ impl Board {
     /// ```
     pub fn parse_line(&mut self, key: &str, value: &str) -> bool {
         match key {
-            // Kept as a recognized legacy key; circles are now always topmost by owner decision.
-            "always_on_top" => self.always_on_top = true,
+            // Opt-in since D82. Every older config says `always_on_top=1`, so that key is ignored.
+            "circles_on_top" => self.always_on_top = value.trim() == "1",
+            "always_on_top" => {}
             "grid" => {
                 self.grid = value.trim().parse::<u8>().ok().filter(|n| matches!(n, 2..=4 | 6 | 8)).unwrap_or(0);
             }
@@ -423,7 +424,9 @@ impl Board {
     /// The board as config lines (each ends with `\n`), in an order `parse_line` reads back.
     pub fn render(&self) -> String {
         let mut s = String::new();
-        s += "always_on_top=1\n";
+        if self.always_on_top {
+            s += "circles_on_top=1\n";
+        }
         if self.english {
             s += "language=en\n";
         }
@@ -656,13 +659,14 @@ mod tests {
     }
 
     #[test]
-    fn circles_default_and_legacy_configs_are_always_topmost() {
-        let legacy = "grid=3\nrecent=120|140\ncircle=Music|20|40\ncitem=Music||C:\\song.wav\n";
+    fn circles_stay_behind_unless_opted_in() {
+        let legacy = "grid=3\nrecent=120|140\ncircle=Music|20|40\ncitem=Music||C:\\song.wav\nalways_on_top=1\n";
         let original = parse(legacy);
-        assert!(original.always_on_top);
+        assert!(!original.always_on_top, "the key every older config carries must not opt in");
         assert_eq!(parse(&original.render()), original);
-        assert!(parse(&format!("{legacy}always_on_top=0\n")).always_on_top);
-        assert!(parse("always_on_top=garbage\n").always_on_top);
+        let opted = parse(&format!("{legacy}circles_on_top=1\n"));
+        assert!(opted.always_on_top);
+        assert_eq!(parse(&opted.render()), opted);
     }
 
     #[test]

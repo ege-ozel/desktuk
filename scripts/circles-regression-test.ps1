@@ -35,6 +35,17 @@ public static class CirclesRegressionWin {
         return GetGUIThreadInfo(thread, ref info) ? info.capture : IntPtr.Zero;
     }
     [DllImport("shell32.dll", CharSet=CharSet.Unicode)] public static extern void SHChangeNotify(uint ev, uint flags, string path, IntPtr second);
+    [DllImport("user32.dll")] public static extern int GetWindowLong(IntPtr h, int index);
+    public static IntPtr FindWindowOf(uint pid, string cls) {
+        IntPtr found = IntPtr.Zero;
+        EnumWindows((h, l) => {
+            uint p; GetWindowThreadProcessId(h, out p);
+            var name = new StringBuilder(64); GetClassName(h, name, 64);
+            if (p == pid && name.ToString() == cls) { found = h; return false; }
+            return true;
+        }, IntPtr.Zero);
+        return found;
+    }
     public static IntPtr FindCircle(uint pid, int x) {
         IntPtr found = IntPtr.Zero;
         EnumWindows((h, l) => {
@@ -98,6 +109,15 @@ try {
     } else {
         Write-Host 'Actual drag capture: not verified (desktop check required)'
     }
+    # Circles start behind other windows; Ctrl+Alt+Space (WM_HOTKEY id 2) toggles the front.
+    $controller = [CirclesRegressionWin]::FindWindowOf([uint32]$p.Id, 'DeskTuk.Controller')
+    $layer = foreach ($step in 0..2) {
+        if ($step) { [void][CirclesRegressionWin]::SendMessage($controller, 0x0312, [IntPtr]2, [IntPtr]::Zero) }
+        ([CirclesRegressionWin]::GetWindowLong($h, -20) -band 8) -ne 0
+    }
+    if (($layer -join ',') -ne 'False,True,False') { throw "front shortcut did not toggle the circle layer: $layer" }
+    Write-Host 'Circles sit behind and the shortcut toggles the front: True'
+
     [void][CirclesRegressionWin]::PostMessage($h, 0x0200, [IntPtr]::Zero, [IntPtr]0x00140014)
     Start-Sleep -Milliseconds 1500
     $before = Get-Content -LiteralPath $ringLog -Raw

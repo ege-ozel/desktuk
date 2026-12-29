@@ -5,7 +5,7 @@ Keep this guide under 100 lines. Live Git/CI outrank snapshots.
 - Main is the integration baseline; owner permits direct main commits/pushes.
   Do not open/reopen PRs unless requested. Preserve task-by-task commits/checks.
 - A and D through D74 delivered; D75 drag update checked, D76 layout clarification pending.
-- Owner requires circles and open rings always topmost, including Show Desktop.
+- Owner (2026-12-30): circles stay behind by default; Ctrl+Alt+Space summons; topmost is opt-in (D82). Dock and open ring stay topmost.
 ## Delivered behavior and latest changes
 - Desktop file references are grouped in circles; Recent, hover rings, paging,
   native shell icons, context menus, persistence, tray and startup are implemented.
@@ -64,7 +64,7 @@ Keep this guide under 100 lines. Live Git/CI outrank snapshots.
   or arbitrary positions; Print Screen appears to clear it. D30 addresses a concrete
   queued-coordinate defect; the physical symptom and Print Screen effect need assessment.
 - Physical mouse drag/capture, alternate DPI/sizes, menu/hover feel and visual quality.
-- Physical Win+D, taskbar corner click and Peek on the installed always-topmost build.
+- Physical Win+D, taskbar corner click and Peek on the installed build.
 - Actual reboot/login with startup enabled; real Explorer restart and recovery.
 - D5 menu/rename/delete/live-update/drag-drop/persistence interaction checklist.
 - Local tray fixture needs the normal installed instance absent; it passed in CI.

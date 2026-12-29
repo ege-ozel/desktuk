@@ -114,7 +114,7 @@ try {
         $expectedY=Snap-Axis $expectedY $work.top $work.bottom
     }
     $lines=@('host=window','ui=circles',"grid=$Grid","recent=$recentX|$sourceY","circle=Music|$musicX|$sourceY")
-    if ($Topmost) { $lines += 'always_on_top=1' }
+    $lines += 'circles_on_top=1'
     $files=@()
     for ($i=0;$i -lt 24;$i++) {
         $path=Join-Path $root ("fixture-ref-{0:D2}.txt" -f $i)

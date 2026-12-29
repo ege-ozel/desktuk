@@ -118,8 +118,7 @@ pub fn create(which: Which, pos: (i32, i32)) -> Option<CircleWin> {
     }
     unsafe { DragAcceptFiles(hwnd, 1) };
     let host = host::create(HostKind::Window);
-    let always_on_top = app().board.try_borrow().map(|b| b.always_on_top).unwrap_or(true);
-    host.set_always_on_top(hwnd, always_on_top);
+    host.set_always_on_top(hwnd, super::on_top());
     host.attached(hwnd);
     Some(CircleWin { hwnd, host, which })
 }

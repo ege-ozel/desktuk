@@ -18,6 +18,8 @@ Açık çember üzerinde yazmaya başlayın; tek harf yeterlidir. Önce adı sor
 
 **Ctrl+Alt+D** her yerden, imlecin olduğu monitörde tüm dosyalar aramasını açar: yazın ve Enter'a basın. Ctrl+Enter dosyayı klasöründe gösterir, Alt+1..9 sıradaki sonucu açar, Esc kapatır. Kısayol Ayarlar'dan kapatılabilir; başka bir uygulama kullanıyorsa orada yazar. Fareyle bir dosyaya gelmek hover vurgusuna öncelik verir.
 
+Çemberler masaüstünde durur, açık pencereler üstlerini kapatır. **Ctrl+Alt+Space** onları öne getirir; tekrar basınca veya başka bir pencereye geçince geri inerler. Ayarlar'daki "Çemberler hep üstte" eski davranışı açar. DeskTuk kutusu her zaman üsttedir.
+
 İlk açılışta DeskTuk, masaüstündeki öğeleri Uygulamalar, Belgeler, Görseller ve Klasörler çemberlerine ayırmayı önerir; önce listeyi gösterir, **Evet** demeden hiçbir şey oluşturmaz. Aynı işlem sağ tık menüsündeki **Masaüstünü çemberlere ayır** ile sonradan da yapılabilir (yalnız çembersiz öğeler). Dosyalar yerinde kalır. **Düzen yedekleri** menüsü son 5 çember düzenini tutar (çember/grup silme, sıralama, hazır kurulum öncesi ve her açılışta); ilk satır geri alır. Yedekler `%APPDATA%\DeskTuk\backups` içindedir.
 
 ### 4. Arama metnini düzenleyin
@@ -75,6 +77,8 @@ Use the context menu to create and manage circles or groups. Dragging a file to 
 Type over an open circle; one character is enough. Names starting with your query come first, followed by names containing it. Existing order is preserved within each match group. You can type straight away while the Desktop or DeskTuk is in front; while working in another app, click the ring first, so your typing is not taken by accident. The first item is highlighted; Up/Down and Enter work once you have clicked the ring or started a query.
 
 **Ctrl+Alt+D** opens a search of all files from anywhere, on the pointer's monitor: type and press Enter. Ctrl+Enter shows the file in its folder, Alt+1..9 opens that result, Escape closes. It can be turned off in Settings, which also says when another app owns the shortcut. Hovering a file gives its pointer highlight priority.
+
+Circles sit on the desktop, so open windows cover them. **Ctrl+Alt+Space** brings them to the front; press it again or switch to another window to send them back. "Circles always on top" in Settings restores the old behaviour. The DeskTuk tile always stays on top.
 
 On first run DeskTuk offers to sort the desktop into Apps, Documents, Images and Folders circles; it shows the list first and creates nothing until you answer **Yes**. **Sort desktop into circles** in the right-click menu does the same later (unassigned items only). Files stay where they are. **Layout backups** keeps the last 5 circle layouts (taken before deleting a circle or group, sorting or starter setup, and at each start); the first entry undoes. They live in `%APPDATA%\DeskTuk\backups`.
 

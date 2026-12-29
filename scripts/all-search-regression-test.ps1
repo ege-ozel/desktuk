@@ -120,7 +120,7 @@ try {
     }
     $lines=@('host=window','ui=circles','grid=0','language=en','recent=300|200',
         "dock_edge=$Edge","dock_pos=$anchorX|$anchorY",
-        'circle=Music|500|200','group=Music|Live',"citem=Music||$($files[0])","citem=Music|Live|$($files[1])",
+        'circles_on_top=1','circle=Music|500|200','group=Music|Live',"citem=Music||$($files[0])","citem=Music|Live|$($files[1])",
         'circle=Apps|700|200','group=Apps|Tools',"citem=Apps||$($files[2])","citem=Apps|Tools|$($files[3])")
     Set-Content -LiteralPath $cfg -Value ($lines -join "`n") -Encoding utf8
     $previousAppData=$env:APPDATA

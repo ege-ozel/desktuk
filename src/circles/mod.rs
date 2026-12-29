@@ -220,6 +220,57 @@ pub fn toggle_visibility() {
     crate::dock::refresh();
 }
 
+thread_local! {
+    /// While summoned by the shortcut: the window that was in the foreground then.
+    static SUMMONED: std::cell::Cell<Option<isize>> = const { std::cell::Cell::new(None) };
+}
+
+fn on_top_setting() -> bool {
+    crate::app::app().board.try_borrow().map(|b| b.always_on_top).unwrap_or(false)
+}
+
+/// Whether circles belong above other windows right now.
+pub fn on_top() -> bool {
+    SUMMONED.get().is_some() || on_top_setting()
+}
+
+/// Ctrl+Alt+Space: circles in front until pressed again or another window takes over.
+pub fn toggle_front() {
+    if on_top_setting() {
+        return;
+    }
+    if SUMMONED.get().is_some() {
+        apply_layer();
+        return;
+    }
+    if !any_visible() {
+        if crate::dock::locked() {
+            return;
+        }
+        show();
+        crate::dock::refresh();
+    }
+    SUMMONED.set(Some(unsafe { windows_sys::Win32::UI::WindowsAndMessaging::GetForegroundWindow() } as isize));
+    set_layer(true);
+}
+
+/// Ends a summon and puts every circle where the setting says.
+pub fn apply_layer() {
+    SUMMONED.set(None);
+    set_layer(on_top_setting());
+}
+
+fn set_layer(on_top: bool) {
+    let Some(st) = state() else { return };
+    let list: Vec<(HWND, Rc<dyn DesktopHost>)> = match st.windows.try_borrow() {
+        Ok(w) => w.iter().map(|w| (w.hwnd, w.host.clone())).collect(),
+        Err(_) => return,
+    };
+    for (h, host) in list {
+        host.set_always_on_top(h, on_top);
+    }
+}
+
 pub fn any_visible() -> bool {
     state()
         .and_then(|st| st.windows.try_borrow().ok().map(|windows| windows.iter().any(|w| unsafe { IsWindowVisible(w.hwnd) != 0 })))
@@ -302,6 +353,12 @@ pub fn foreground_changed(fg: HWND) {
     // They do not represent switching from the Desktop to another application.
     if crate::shell::window_pid(fg) == unsafe { windows_sys::Win32::System::Threading::GetCurrentProcessId() } {
         return;
+    }
+    if let Some(from) = SUMMONED.get() {
+        // Menus and the taskbar are passing focus, not a switch to another window.
+        if !fg.is_null() && fg as isize != from && !matches!(crate::win::class_name(fg).as_str(), "#32768" | "Shell_TrayWnd") {
+            apply_layer();
+        }
     }
     let Some(st) = state() else { return };
     let list: Vec<(HWND, Rc<dyn DesktopHost>)> = match st.windows.try_borrow() {

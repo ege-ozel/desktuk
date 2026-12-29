@@ -167,7 +167,7 @@ fn size(page: u8, dpi: u32) -> (i32, i32) {
     if page == GUIDE {
         (scale(540, dpi), scale(710, dpi))
     } else {
-        (scale(380, dpi), scale(598, dpi))
+        (scale(380, dpi), scale(676, dpi))
     }
 }
 
@@ -505,18 +505,41 @@ fn paint_settings(dc: windows_sys::Win32::Graphics::Gdi::HDC, dpi: u32) {
     );
     draw_icon_toggle(dc, dpi, 304, 445, shortcut && crate::hotkey::registered(), "⌕");
 
-    rounded(dc, text_rect(18, 508, 344, 68, dpi), dpi, crate::theme::RAISED, crate::theme::BORDER);
+    let on_top = app().board.try_borrow().map(|b| b.always_on_top).unwrap_or(false);
+    rounded(dc, text_rect(18, 508, 344, 68, dpi), dpi, crate::theme::SURFACE, crate::theme::BORDER);
+    color_text(
+        dc,
+        t("Çemberler hep üstte", "Circles always on top"),
+        text_rect(32, 517, 264, 24, dpi),
+        dpi,
+        crate::theme::TEXT,
+        true,
+        100,
+        DT_LEFT | DT_VCENTER | DT_SINGLELINE,
+    );
+    let front = crate::hotkey::FRONT_LABEL;
+    let note = if on_top {
+        t("Pencerelerin üstünde durur", "Stays above other windows").to_string()
+    } else if crate::hotkey::front_registered() {
+        format!("{front}: {}", t("öne çağır", "bring to front"))
+    } else {
+        format!("{front}: {}", t("başka uygulamada", "taken by another app"))
+    };
+    color_text(dc, &note, text_rect(32, 541, 270, 20, dpi), dpi, crate::theme::MUTED, false, 90, DT_LEFT | DT_VCENTER | DT_SINGLELINE);
+    draw_icon_toggle(dc, dpi, 304, 523, on_top, "▲");
+
+    rounded(dc, text_rect(18, 586, 344, 68, dpi), dpi, crate::theme::RAISED, crate::theme::BORDER);
     color_text(
         dc,
         t("Hızlı kılavuzu aç", "Open the quick guide"),
-        text_rect(32, 527, 280, 30, dpi),
+        text_rect(32, 605, 280, 30, dpi),
         dpi,
         crate::theme::ACCENT,
         true,
         105,
         DT_LEFT | DT_VCENTER | DT_SINGLELINE,
     );
-    color_text(dc, "›", text_rect(328, 525, 22, 34, dpi), dpi, crate::theme::MINT, true, 150, DT_CENTER | DT_VCENTER | DT_SINGLELINE);
+    color_text(dc, "›", text_rect(328, 603, 22, 34, dpi), dpi, crate::theme::MINT, true, 150, DT_CENTER | DT_VCENTER | DT_SINGLELINE);
 }
 
 fn guide_topics(english: bool) -> [(&'static str, &'static str); 9] {
@@ -754,6 +777,8 @@ fn click(hwnd: HWND, x: i32, y: i32) {
     } else if (430..=498).contains(&y) {
         toggle_shortcut();
     } else if (508..=576).contains(&y) {
+        toggle_on_top();
+    } else if (586..=654).contains(&y) {
         PAGE.set(GUIDE);
         let (w, h) = size(GUIDE, dpi);
         let rect = win::window_rect(hwnd);
@@ -767,6 +792,15 @@ fn click(hwnd: HWND, x: i32, y: i32) {
         }
     }
     unsafe { InvalidateRect(hwnd, std::ptr::null(), 1) };
+}
+
+fn toggle_on_top() {
+    {
+        let Ok(mut board) = app().board.try_borrow_mut() else { return };
+        board.always_on_top = !board.always_on_top;
+    }
+    crate::circles::apply_layer();
+    app().save_config();
 }
 
 fn toggle_shortcut() {
