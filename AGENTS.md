@@ -32,6 +32,10 @@ Communication between agents and the owner happens **through commits and the pla
 5. Mark finished steps `- [x]` in the plan file in the same commit.
 6. Do not run `scripts/windows-integration-test.ps1` unless a task asks for it: it moves the
    mouse, presses Win+D and writes to the user's Desktop. It is for a human-supervised machine.
+* Owner rule (2026-12-29): after every release build that changes the app and passes the checks,
+  replace the installed `%LOCALAPPDATA%\Programs\DeskTuk\DeskTuk.exe` (what the taskbar pin opens)
+  without asking: close the app gracefully, keep the previous exe, copy, restart, compare hashes.
+  Do it from the user's terminal; a sandboxed or app-packaged shell may write a private copy.
 
 ## Hard rules
 * Never modify/move/delete the user's files; items are references only.
