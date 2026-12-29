@@ -17,7 +17,7 @@ Keep this guide under 100 lines. Live Git/CI outrank snapshots.
 - Dock uses native icon-title text. Compact: 64x132 DIP; expanded width: 168 DIP.
   D74 All/Tümü searches Recent and all circle/group references. Collapse is session-only; right-click/tray restore it. Sizes: docs/dock-geometry.md.
 - D79: 150 ms hover delay (click immediate), 8/14/20 rings, circle colours, Ctrl+Alt+D All search, hover typing gated by focus/click; physical checks pending. Closing takes 110 ms.
-  Circle surfaces use pixel-coverage blending. No new dependencies or idle polling. D80: previewed starter circles and 5 layout backups; physical checks pending. D77-D80 installed 2026-12-29 (previous exe/config: target/d80-install).
+  Circle surfaces use pixel-coverage blending. No new dependencies or idle polling. D80: previewed starter circles and 5 layout backups; physical checks pending. D77-D81 installed 2026-12-29 (previous exe/config: target/d81-install).
 - Release review: ../reviews/2026-10-23-release-readiness.md (D55 candidate, unsigned).
 - D32/D33 harden item capture/drop cancellation, defer refresh while interacting, D77: plain drag over another app exports a copy (Ctrl no longer needed); real drop unverified, not installed. D78: icon changes refresh, drag image, list drag-out; physical checks pending.
   and reuse grid guide windows; prior native fixtures pass. See plan evidence.
