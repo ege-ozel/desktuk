@@ -326,6 +326,7 @@ pub fn spawn_loader(controller: HWND, paths: Vec<PathBuf>) {
 /// Returns the launched process id when the shell reports one (0 otherwise; e.g. a
 /// folder opened in an existing Explorer window or a DDE/COM activation).
 pub fn open(path: &Path, owner: HWND) -> Result<u32, u32> {
+    crate::circles::keep_front_for_launch();
     let file = wide_path(path);
     let is_link = path.extension().map(|e| e.eq_ignore_ascii_case("lnk")).unwrap_or(false);
     // Like Explorer, start programs in their own folder; shortcuts keep their own "Start in".

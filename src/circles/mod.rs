@@ -231,6 +231,10 @@ pub fn toggle_visibility() {
 thread_local! {
     /// While summoned by the shortcut: the window that was in the foreground then.
     static SUMMONED: std::cell::Cell<Option<isize>> = const { std::cell::Cell::new(None) };
+    /// The last other-process window seen in the foreground.
+    static LAST_FOREGROUND: std::cell::Cell<isize> = const { std::cell::Cell::new(0) };
+    /// Set while a file opened from DeskTuk is bringing its window up.
+    static LAUNCHED: std::cell::Cell<Option<std::time::Instant>> = const { std::cell::Cell::new(None) };
 }
 
 fn on_top_setting() -> bool {
@@ -260,6 +264,17 @@ pub fn toggle_front() {
     }
     SUMMONED.set(Some(unsafe { windows_sys::Win32::UI::WindowsAndMessaging::GetForegroundWindow() } as isize));
     set_layer(true);
+}
+
+/// Opening something from DeskTuk must not send the circles back.
+pub fn keep_front_for_launch() {
+    LAUNCHED.set(Some(std::time::Instant::now() + std::time::Duration::from_secs(5)));
+}
+
+/// Whether focus arriving at `fg` is the user moving to another window. Focus coming
+/// back after a drag or menu is not, and neither is the window DeskTuk just opened.
+fn is_switch(fg: isize, last: isize, launched: bool, desktop: bool) -> bool {
+    desktop || (fg != last && !launched)
 }
 
 /// Ends a summon and puts every circle where the setting says.
@@ -360,6 +375,18 @@ pub fn foreground_changed(fg: HWND) {
     // Drag capture and the rename popup temporarily activate our own windows.
     // They do not represent switching from the Desktop to another application.
     if crate::shell::window_pid(fg) == unsafe { windows_sys::Win32::System::Threading::GetCurrentProcessId() } {
+        return;
+    }
+    let desktop = crate::shell::is_desktop_window(fg);
+    let launched = !desktop && LAUNCHED.get().is_some_and(|until| std::time::Instant::now() < until);
+    let switch = is_switch(fg as isize, LAST_FOREGROUND.replace(fg as isize), launched, desktop);
+    if launched {
+        LAUNCHED.set(None);
+        if SUMMONED.get().is_some() {
+            SUMMONED.set(Some(fg as isize));
+        }
+    }
+    if !switch {
         return;
     }
     if let Some(from) = SUMMONED.get() {
@@ -1043,4 +1070,17 @@ pub fn delete_group(ci: usize, gi: usize) {
     }
     app().save_config();
     refresh_all();
+}
+
+#[cfg(test)]
+mod tests {
+    use super::is_switch;
+
+    #[test]
+    fn only_the_users_own_window_change_sends_circles_back() {
+        assert!(is_switch(2, 1, false, false));
+        assert!(!is_switch(1, 1, false, false), "focus returning after a drag");
+        assert!(!is_switch(2, 1, true, false), "the window DeskTuk just opened");
+        assert!(is_switch(1, 1, false, true), "desktop focus is always honoured");
+    }
 }

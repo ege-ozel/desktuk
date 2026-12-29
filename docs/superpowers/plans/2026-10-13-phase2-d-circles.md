@@ -2240,3 +2240,8 @@ Owner: always-in-front gets in the way.
 ### D86 - dragging an open ring no longer jumps the circle
 
 - [x] The circle moves by the pointer's travel from its own place, not from the ring centre.
+
+### D87 - front circles stay front through DeskTuk's own actions
+
+- [x] A drag handing focus back, and a file or folder opened from DeskTuk, no longer lower them.
+- [ ] Physical check: summon or show over a window, drag a circle, open a file.

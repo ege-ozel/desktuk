@@ -137,7 +137,11 @@ impl DesktopHost for WindowHost {
             Self::to_topmost(node);
             return;
         }
-        self.foreground_changed(node, foreground);
+        // A drag hands focus back to the window underneath; that is not a switch to it,
+        // so circles that were in front stay there. Desktop focus is still honoured.
+        if !self.circle.get() || shell::is_desktop_window(foreground) || !self.raised.get() {
+            self.foreground_changed(node, foreground);
+        }
         if self.raised.get() {
             self.raise(node);
         } else {
@@ -303,6 +307,24 @@ mod tests {
             assert!(!hwnd.is_null(), "native fixture window must be created");
             TestWindow(hwnd)
         }
+    }
+
+    #[test]
+    fn dragging_a_circle_in_front_keeps_it_in_front() {
+        let _serial = serial_z_order_test();
+        let node = window("STATIC", std::ptr::null_mut());
+        let app = window("STATIC", std::ptr::null_mut());
+        unsafe {
+            ShowWindow(app.0, SW_SHOWNOACTIVATE);
+            ShowWindow(node.0, SW_SHOWNOACTIVATE);
+        }
+        let host = WindowHost::default();
+        host.set_always_on_top(node.0, false);
+        host.reveal(node.0);
+        host.capture_finished(node.0, app.0, false);
+        assert_ne!(unsafe { GetWindowLongW(node.0, GWL_EXSTYLE) } as u32 & WS_EX_TOPMOST, 0);
+        host.foreground_changed(node.0, app.0);
+        assert_eq!(unsafe { GetWindowLongW(node.0, GWL_EXSTYLE) } as u32 & WS_EX_TOPMOST, 0);
     }
 
     #[test]
