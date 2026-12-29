@@ -466,7 +466,7 @@ mod tests {
             let side = m.ring_r * 2;
             let mut a = Surface::new(side, side).unwrap();
             let mut b = Surface::new(side, side).unwrap();
-            let mut v = RingView {
+            let v = RingView {
                 hub: &look::Art::None,
                 title: "Title",
                 subtitle: "4",

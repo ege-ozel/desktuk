@@ -260,8 +260,8 @@ try {
         $rect=[OpenCircleDragWin]::Rectangle($ring)
         $cx=($rect.right-$rect.left)/2
         $cy=($rect.bottom-$rect.top)/2
-        $grabOriginX=$rect.left+$cx-$diameter/2
-        $grabOriginY=$rect.top+$cy-$diameter/2
+        $grabOriginX=$sourceX
+        $grabOriginY=$sourceY
         $freeX=[int][Math]::Min($work.right-$diameter,[Math]::Max($work.left,$grabOriginX+$dx))
         $freeY=[int][Math]::Min($work.bottom-$diameter,[Math]::Max($work.top,$grabOriginY+$dy))
         $expectedX=$freeX; $expectedY=$freeY

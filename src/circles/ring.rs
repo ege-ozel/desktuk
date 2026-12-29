@@ -1221,7 +1221,7 @@ enum Action {
 }
 
 enum LeftPress {
-    Circle(HWND, POINT, POINT),
+    Circle(HWND, POINT),
     Item(HWND),
 }
 
@@ -1241,7 +1241,7 @@ fn on_left_down(lparam: LPARAM) {
             return None;
         }
         match hit(r, x, y) {
-            RingHit::Center | RingHit::Ring => Some(LeftPress::Circle(r.anchor, circle_win::mouse_point(r.hwnd, lparam), r.center)),
+            RingHit::Center | RingHit::Ring => Some(LeftPress::Circle(r.anchor, circle_win::mouse_point(r.hwnd, lparam))),
             RingHit::Slot(k) => match &r.page[k].r {
                 SlotRef::Item(p) => {
                     r.press = Some(Press {
@@ -1260,7 +1260,7 @@ fn on_left_down(lparam: LPARAM) {
     })
     .flatten();
     match capture {
-        Some(LeftPress::Circle(anchor, at, center)) => circle_win::begin_ring_drag(anchor, at, center, VK_LBUTTON),
+        Some(LeftPress::Circle(anchor, at)) => circle_win::begin_ring_drag(anchor, at, VK_LBUTTON),
         Some(LeftPress::Item(h)) if !super::drag_capture::begin(h) => {
             // Keep the press: the already installed hook routes screen samples.
             install_mouse_hook();
@@ -1274,10 +1274,9 @@ fn on_middle_down(lparam: LPARAM) {
     super::rename::commit_active();
     let (x, y) = (win::x_lparam(lparam), win::y_lparam(lparam));
     let circle =
-        with(|r| (!closing(r) && hit(r, x, y) != RingHit::Outside).then(|| (r.anchor, circle_win::mouse_point(r.hwnd, lparam), r.center)))
-            .flatten();
-    if let Some((anchor, at, center)) = circle {
-        circle_win::begin_ring_drag(anchor, at, center, VK_MBUTTON);
+        with(|r| (!closing(r) && hit(r, x, y) != RingHit::Outside).then(|| (r.anchor, circle_win::mouse_point(r.hwnd, lparam)))).flatten();
+    if let Some((anchor, at)) = circle {
+        circle_win::begin_ring_drag(anchor, at, VK_MBUTTON);
     }
 }
 

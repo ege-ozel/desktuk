@@ -2236,3 +2236,7 @@ Owner: always-in-front gets in the way.
 
 - [x] Same lit body and anti-aliased rim; the hub is the closed circle (picture included).
 - [ ] Window corners and panel cards are still GDI-rounded (aliased).
+
+### D86 - dragging an open ring no longer jumps the circle
+
+- [x] The circle moves by the pointer's travel from its own place, not from the ring centre.

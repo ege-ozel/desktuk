@@ -262,16 +262,13 @@ pub fn is_release_message(hwnd: HWND, msg: u32) -> bool {
 }
 
 /// A press on the open ring's centre belongs to its circle, just like a closed press.
-pub fn begin_ring_drag(hwnd: HWND, at: POINT, center: POINT, button: u16) {
-    let d = geom::metrics(unsafe { GetDpiForWindow(hwnd) }.max(96)).circle_d;
-    begin_press_from(hwnd, at, button, Some((center.x - d / 2, center.y - d / 2)));
+/// The circle moves by the pointer's travel from where it sits, even when the ring had
+/// to open away from it to stay on screen.
+pub fn begin_ring_drag(hwnd: HWND, at: POINT, button: u16) {
+    begin_press(hwnd, at, button);
 }
 
 fn begin_press(hwnd: HWND, at: POINT, button: u16) {
-    begin_press_from(hwnd, at, button, None);
-}
-
-fn begin_press_from(hwnd: HWND, at: POINT, button: u16, origin: Option<(i32, i32)>) {
     cancel_hover();
     super::grid_overlay::close();
     if let Some(old) = PRESS.take() {
@@ -281,7 +278,7 @@ fn begin_press_from(hwnd: HWND, at: POINT, button: u16, origin: Option<(i32, i32
     POINTER_ROUTE.set(false);
     PRESS_ID.set(PRESS_ID.get().wrapping_add(1));
     let r = win::window_rect(hwnd);
-    PRESS.set(Some(Press { hwnd, cursor: at, origin: origin.unwrap_or((r.left, r.top)), moving: false, button }));
+    PRESS.set(Some(Press { hwnd, cursor: at, origin: (r.left, r.top), moving: false, button }));
     ring::circle_drag_started();
     let captured = super::drag_capture::begin_with_button(hwnd, button);
     dlog!("circle press hwnd={hwnd:?} button={button:#x} captured={captured}");
