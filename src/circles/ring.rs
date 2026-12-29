@@ -193,8 +193,17 @@ pub fn item_drag_pending() -> bool {
 
 /// Internal reorder/move turns into a real file drag once the pointer is off the ring
 /// and over another app. Ctrl forces it, e.g. to copy onto the Desktop.
-fn should_export(ctrl: bool, outside_ring: bool, over_other_app: bool) -> bool {
-    ctrl || (outside_ring && over_other_app)
+/// Without a physically held button the OLE drag loop would wait for input that never comes
+/// (a release still in the queue, or automation sending messages).
+fn should_export(held: bool, ctrl: bool, outside_ring: bool, over_other_app: bool) -> bool {
+    held && (ctrl || (outside_ring && over_other_app))
+}
+
+fn primary_button_held() -> bool {
+    unsafe {
+        let key = if GetSystemMetrics(SM_SWAPBUTTON) != 0 { 0x02 } else { 0x01 }; // VK_RBUTTON : VK_LBUTTON
+        GetAsyncKeyState(key) < 0
+    }
 }
 
 /// Whether `window` belongs to another process, not counting the Desktop itself.
@@ -308,6 +317,11 @@ fn closing(r: &Ring) -> bool {
 /// Whether a ring (not already closing) is open for the circle window `anchor`.
 pub fn is_open_for(anchor: HWND) -> bool {
     with(|r| r.anchor == anchor && !closing(r)).unwrap_or(false)
+}
+
+/// Whether the ring of `anchor` is animating out.
+pub fn is_closing_for(anchor: HWND) -> bool {
+    with(|r| r.anchor == anchor && closing(r)).unwrap_or(false)
 }
 
 /// Opens the ring for `target` over the circle window `anchor`, closing any other ring.
@@ -1130,11 +1144,12 @@ fn move_item(c: POINT) {
     }
     let ctrl = unsafe { GetAsyncKeyState(VK_CONTROL as i32) } < 0;
     let other_app = over_other_app(c);
+    let held = primary_button_held();
     let export = with(|r| {
         let outside = hit_screen(r, c) == RingHit::Outside;
         let hwnd = r.hwnd;
         let p = r.press.as_mut()?;
-        (p.active && should_export(ctrl, outside, other_app)).then(|| {
+        (p.active && should_export(held, ctrl, outside, other_app)).then(|| {
             p.external_requested = true;
             hwnd
         })
@@ -1715,10 +1730,11 @@ mod tests {
 
     #[test]
     fn plain_drag_exports_only_off_the_ring_over_another_app() {
-        assert!(should_export(false, true, true));
-        assert!(!should_export(false, false, true), "reorder stays internal");
-        assert!(!should_export(false, true, false), "circle-to-circle over the Desktop stays internal");
-        assert!(should_export(true, false, false), "Ctrl still forces a copy drag");
+        assert!(should_export(true, false, true, true));
+        assert!(!should_export(false, true, true, true), "no held button, no OLE loop");
+        assert!(!should_export(true, false, false, true), "reorder stays internal");
+        assert!(!should_export(true, false, true, false), "circle-to-circle over the Desktop stays internal");
+        assert!(should_export(true, true, false, false), "Ctrl still forces a copy drag");
     }
 
     #[test]

@@ -2198,3 +2198,12 @@ centred search results in the ring, a hover-delay setting, a changeable shortcut
       restore after deleting a circle.
 
 Not included: automatic extension rules (direction C's second half).
+
+### D81: CI regressions after the hover delay (CI run 52584563442)
+
+- [x] A posted hover without a pointer on the disc still opens after the dwell; only a
+      pointer that was there and left is ignored. A closing ring revives at once.
+- [x] No OLE export without a physically held button (the drag loop waited forever).
+- [x] Scripts wait for the dwell; the neighbour fixture is clear of the smaller ring.
+- [x] fmt, release Clippy, tests; circles, open-circle-drag, item-drag, all-search scripts.
+      Not run locally: tray, installer and integration scripts (would touch the installed app).

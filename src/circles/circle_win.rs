@@ -69,6 +69,7 @@ thread_local! {
     static PRESS_ID: Cell<usize> = const { Cell::new(0) };
     /// Circle whose hover timer is running; further moves must not restart it.
     static HOVER: Cell<HWND> = const { Cell::new(std::ptr::null_mut()) };
+    static HOVER_FROM_DISC: Cell<bool> = const { Cell::new(false) };
 }
 
 pub fn register_class() {
@@ -339,10 +340,18 @@ fn on_move(hwnd: HWND, lparam: LPARAM) {
         move_press(hwnd, mouse_point(hwnd, lparam));
         return;
     }
-    if !ring::is_open_for(hwnd) && HOVER.get() != hwnd {
+    // Coming back to a ring that is closing revives it without a second dwell.
+    if ring::is_closing_for(hwnd) {
+        cancel_hover();
+        if let Some(w) = super::which_of(hwnd) {
+            ring::open(hwnd, w.target());
+        }
+    } else if !ring::is_open_for(hwnd) && HOVER.get() != hwnd {
         cancel_hover();
         if unsafe { SetTimer(hwnd, TIMER_HOVER, HOVER_MS, None) } != 0 {
             HOVER.set(hwnd);
+            let at = unsafe { GetMessagePos() } as LPARAM;
+            HOVER_FROM_DISC.set(on_disc(hwnd, POINT { x: win::x_lparam(at), y: win::y_lparam(at) }));
         }
     }
 }
@@ -354,14 +363,23 @@ fn cancel_hover() {
     }
 }
 
-/// The delay elapsed: open only if the pointer still rests on the disc.
-fn hover_elapsed(hwnd: HWND) {
-    cancel_hover();
-    let at = cursor_pos();
+fn on_disc(hwnd: HWND, at: POINT) -> bool {
     let r = win::window_rect(hwnd);
     let radius = (r.right - r.left) / 2;
     let (dx, dy) = (at.x - (r.left + radius), at.y - (r.top + radius));
-    if dx * dx + dy * dy <= radius * radius && !ring::is_open_for(hwnd) {
+    dx * dx + dy * dy <= radius * radius
+}
+
+/// A pointer that was on the disc and has left was only passing by. A move message sent
+/// without the pointer there (automation) has nothing to leave, so it still opens.
+fn should_open(from_disc: bool, on_disc_now: bool) -> bool {
+    !from_disc || on_disc_now
+}
+
+/// The delay elapsed.
+fn hover_elapsed(hwnd: HWND) {
+    cancel_hover();
+    if should_open(HOVER_FROM_DISC.get(), on_disc(hwnd, cursor_pos())) && !ring::is_open_for(hwnd) {
         if let Some(w) = super::which_of(hwnd) {
             ring::open(hwnd, w.target());
         }
@@ -512,6 +530,13 @@ unsafe extern "system" fn circle_proc(hwnd: HWND, msg: u32, wparam: WPARAM, lpar
 #[cfg(test)]
 mod pointer_tests {
     use super::*;
+
+    #[test]
+    fn hover_skips_only_a_pointer_that_left_the_disc() {
+        assert!(should_open(true, true), "resting");
+        assert!(!should_open(true, false), "passing by");
+        assert!(should_open(false, false), "posted move without a pointer");
+    }
 
     #[test]
     fn fast_fallback_samples_coalesce_in_screen_space_and_release_is_final() {

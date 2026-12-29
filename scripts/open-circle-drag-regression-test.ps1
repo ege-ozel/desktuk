@@ -84,9 +84,7 @@ function Start-Fixture([string]$log) {
 
 function Open-Ring($p,[IntPtr]$anchor) {
     [void][OpenCircleDragWin]::SendMessage($anchor,0x200,[IntPtr]::Zero,[OpenCircleDragWin]::Point(20,20))
-    if ([OpenCircleDragWin]::Find([uint32]$p.Id,'DeskTuk.Ring',[int]::MinValue,0) -eq [IntPtr]::Zero) {
-        throw 'Pointer entry must create the ring synchronously without hover dwell'
-    }
+    # Hover opens after a short dwell (D79), so wait for the window.
     Wait-Check { [OpenCircleDragWin]::Find([uint32]$p.Id,'DeskTuk.Ring',[int]::MinValue,0) -ne [IntPtr]::Zero } 'Ring opens'
     # Begin routed interaction immediately: the real pointer stays outside this
     # isolated fixture and can legitimately dismiss an idle ring during a sleep.
@@ -212,6 +210,7 @@ try {
     [void][OpenCircleDragWin]::SendMessage($dock,0x113,[IntPtr]1,[IntPtr]::Zero)
     [OpenCircleDragWin]::Mouse($dock,0x202,[Math]::Round(30*$dpi/96),[Math]::Round(108*$dpi/96))
     [OpenCircleDragWin]::Mouse($anchor,0x200,20,20)
+    Start-Sleep -Milliseconds 400
     if (-not [OpenCircleDragWin]::IsWindowVisible($anchor) -or [OpenCircleDragWin]::Find([uint32]$p.Id,'DeskTuk.Ring',[int]::MinValue,0) -ne [IntPtr]::Zero) { throw 'Locked click/hover changed the visible board' }
     [OpenCircleDragWin]::Mouse($dock,0x202,$lockX,$lockY)
     [OpenCircleDragWin]::Mouse($dock,0x202,$tileX,$tileY)
@@ -342,7 +341,7 @@ try {
     if (-not $p.WaitForExit(8000) -or $p.ExitCode -ne 0) { throw 'Fixture did not exit cleanly' }
     $p=Start-Fixture (Join-Path $root 'restart.log')
     $processes+=$p
-    Wait-Check { [OpenCircleDragWin]::Find([uint32]$p.Id,'DeskTuk.Circle',$expectedRecentX,$expectedY) -ne [IntPtr]::Zero -and [OpenCircleDragWin]::Find([uint32]$p.Id,'DeskTuk.Circle',$expectedMusicX,$expectedY) -ne [IntPtr]::Zero } 'Moved positions survive restart'
+    Wait-Check { [OpenCircleDragWin]::Find([uint32]$p.Id,'DeskTuk.Circle',$expectedRecentX,$expectedY) -ne [IntPtr]::Zero -and [OpenCircleDragWin]::Find([uint32]$p.Id,'DeskTuk.Circle',$expectedMusicX,$expectedY) -ne [IntPtr]::Zero -and [OpenCircleDragWin]::Find([uint32]$p.Id,'DeskTuk.Dock',[int]::MinValue,0) -ne [IntPtr]::Zero } 'Moved positions survive restart'
     $dock=[OpenCircleDragWin]::Find([uint32]$p.Id,'DeskTuk.Dock',[int]::MinValue,0)
     $r=[OpenCircleDragWin]::Rectangle($dock)
     [OpenCircleDragWin]::Mouse($dock,0x202,($r.right-$r.left-[Math]::Round(18*$dpi/96)),[Math]::Round(20*$dpi/96))
@@ -351,6 +350,7 @@ try {
     $anchor=[OpenCircleDragWin]::Find([uint32]$p.Id,'DeskTuk.Circle',$expectedMusicX,$expectedY)
     [OpenCircleDragWin]::Mouse($dock,0x202,$side/2,$visibilityY)
     [OpenCircleDragWin]::Mouse($anchor,0x200,20,20)
+    Start-Sleep -Milliseconds 400
     if (-not [OpenCircleDragWin]::IsWindowVisible($anchor) -or [OpenCircleDragWin]::Find([uint32]$p.Id,'DeskTuk.Ring',[int]::MinValue,0) -ne [IntPtr]::Zero) { throw 'Restart did not preserve the lock' }
     [OpenCircleDragWin]::Mouse($dock,0x202,$lockX,$lockY)
     Write-Host 'DeskTuk rail position and lock survive restart : PASS'

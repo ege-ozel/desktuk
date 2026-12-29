@@ -52,6 +52,11 @@ public static class ItemDragWin {
         // Refresh entry and start the routed press together; never move the cursor.
         SendMessage(anchor,0x200,IntPtr.Zero,Point(20,20));
         var ring=Find(pid,"DeskTuk.Ring",Int32.MinValue,0);
+        // A dismissed ring reopens after the hover dwell (D79).
+        for (int i=0; i<100 && (ring==IntPtr.Zero || GetWindow(ring,4)!=anchor); i++) {
+            System.Threading.Thread.Sleep(10);
+            ring=Find(pid,"DeskTuk.Ring",Int32.MinValue,0);
+        }
         if (ring==IntPtr.Zero || GetWindow(ring,4)!=anchor) throw new Exception("Source ring not ready");
         Mouse(ring,0x201,x,y);
         Mouse(ring,0x200,x+15,y+15);
@@ -143,7 +148,8 @@ try {
     $work=[ItemDragWin]::WorkArea()
     $d=[int][Math]::Ceiling(104*[ItemDragWin]::GetDpiForSystem()/96)
     $sx=$work.left+120; $sy=$work.top+40
-    $nearX=$sx+$d+30
+    # Clear of the group slot at 12 o'clock in the smaller D79 ring.
+    $nearX=$sx+$d+140
     $farX=$work.right-$d-80
     $recentX=$work.left+30; $recentY=$work.bottom-$d-30
     $config=@('host=window','ui=circles','grid=3',"recent=$recentX|$recentY",
