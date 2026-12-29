@@ -2231,3 +2231,8 @@ Owner: always-in-front gets in the way.
 
 - [x] Depth (default), Contents and Icon, chosen per circle from its menu; `style=` in the config.
 - [x] Icons come from `%APPDATA%\DeskTuk\icons`, loaded per paint and destroyed; no dependency.
+
+### D85 - the open ring follows the closed circle
+
+- [x] Same lit body and anti-aliased rim; the hub is the closed circle (picture included).
+- [ ] Window corners and panel cards are still GDI-rounded (aliased).

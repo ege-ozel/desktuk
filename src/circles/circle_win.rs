@@ -150,7 +150,7 @@ pub fn render(hwnd: HWND, which: Which) {
         }
     };
     let Some(mut s) = Surface::new(m.circle_d, m.circle_d) else { return };
-    draw::circle(&mut s, dpi, &name, count, crate::dock::locked(), crate::theme::circle_color(color), &art);
+    draw::circle(&mut s, dpi, &name, &count.to_string(), crate::dock::locked(), crate::theme::circle_color(color), &art);
     let (x, y) = clamp_to_work(pos, m.circle_d);
     s.present(hwnd, POINT { x, y });
     unsafe { ShowWindow(hwnd, SW_SHOWNOACTIVATE) };

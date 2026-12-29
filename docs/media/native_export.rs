@@ -38,12 +38,12 @@ fn docs_native_export() {
         dpi,
         &m,
         &draw::RingView {
+            hub: &crate::circles::look::Art::None,
             title: "Music",
             subtitle: "Type to search",
             search: None,
             slots: &views,
             hover: Some(0),
-            recent: false,
             insertion: None,
             accent: draw::ACCENT,
         },
@@ -57,7 +57,7 @@ fn docs_native_export() {
     composite(&mut canvas, w, h, &mut ring, 180 + pad, 120 + pad);
     let mut circle = Surface::new(m.circle_d, m.circle_d).expect("circle surface");
     for (x, y, label, count) in [(36, 120, "Recent", 12), (60, 1210, "Apps", 5)] {
-        draw::circle(&mut circle, dpi, label, count, false, draw::ACCENT, &crate::circles::look::Art::None);
+        draw::circle(&mut circle, dpi, label, &count.to_string(), false, draw::ACCENT, &crate::circles::look::Art::None);
         composite(&mut canvas, w, h, &mut circle, x + pad, y + pad);
     }
     let entries = vec![
@@ -87,12 +87,12 @@ fn docs_native_export() {
         dpi,
         &m,
         &draw::RingView {
+            hub: &crate::circles::look::Art::None,
             title: "Music",
             subtitle: "",
             search: Some(("mix", 3)),
             slots: filtered,
             hover: Some(0),
-            recent: false,
             insertion: None,
             accent: draw::ACCENT,
         },

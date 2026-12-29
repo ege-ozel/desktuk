@@ -935,6 +935,16 @@ fn render(r: &mut Ring) {
         Target::Circle(ci) | Target::Group(ci, _) => app().board.try_borrow().ok().and_then(|b| b.circles.get(ci).map(|c| c.color)),
         Target::Recent => None,
     };
+    // Only the chosen picture: contents are already all around the hub.
+    let hub = match r.target {
+        Target::Circle(ci) => app()
+            .board
+            .try_borrow()
+            .ok()
+            .filter(|b| b.circles.get(ci).is_some_and(|c| c.style == super::look::ICON))
+            .map_or(super::look::Art::None, |b| super::look::art(&b, ci, m.circle_d)),
+        _ => super::look::Art::None,
+    };
     let views: Vec<SlotView> = labels.iter().zip(looks).map(|(l, look)| SlotView { label: l, look }).collect();
     draw::ring(
         &mut r.surface,
@@ -946,9 +956,9 @@ fn render(r: &mut Ring) {
             search: (!r.query.is_empty()).then_some((r.query.as_str(), r.refs.len())),
             slots: &views,
             hover: r.hover.or_else(|| r.press.is_none().then_some(r.selected).flatten()),
-            recent: r.target == Target::Recent,
             insertion: r.press.as_ref().filter(|p| p.active).and(r.hover).map(|k| (k, r.drop_after)),
             accent: crate::theme::circle_color(color.unwrap_or(0)),
+            hub: &hub,
         },
     );
     let size = r.surface.w as usize;

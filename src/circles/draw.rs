@@ -18,7 +18,6 @@ use super::surface::Surface;
 use crate::win;
 
 pub const CIRCLE_BG: u32 = crate::theme::BG;
-pub const RECENT_BG: u32 = CIRCLE_BG;
 pub const CENTER_BG: u32 = crate::theme::SURFACE;
 pub const ACCENT: u32 = crate::theme::ACCENT;
 pub const HOVER: u32 = crate::theme::RAISED;
@@ -148,21 +147,31 @@ fn dib(color: u32) -> u32 {
     ((color & 0xff) << 16) | (color & 0xff00) | ((color >> 16) & 0xff)
 }
 
+const BODY_TOP: u32 = 0x2c_4156;
+const BODY_BOTTOM: u32 = 0x14_202a;
+
+fn body_color(y: i32, d: i32) -> u32 {
+    blend(BODY_TOP, BODY_BOTTOM, (y.clamp(0, d - 1) * 255 / (d - 1).max(1)) as u32)
+}
+
+/// The vertical gradient every disc is made of, with its faint lit edge at `radius`.
+fn lit_body(s: &mut Surface, radius: f32) {
+    let d = s.w;
+    for (index, p) in s.pixels().iter_mut().enumerate() {
+        *p = body_color(index as i32 / d, d);
+    }
+    ring_arc(s, radius - 0.5, 1.0, (0.0, 360.0), |_, _| (0xff_ffff, 34));
+}
+
 /// A closed circle: a softly lit disc with its shadow, and on it the name and count,
 /// the first items' icons, or the chosen picture. This also masks the surface.
-pub fn circle(s: &mut Surface, dpi: u32, name: &str, count: usize, locked: bool, accent: u32, art: &look::Art) {
+pub fn circle(s: &mut Surface, dpi: u32, name: &str, detail: &str, locked: bool, accent: u32, art: &look::Art) {
     let dc = s.dc();
     let d = s.w;
     let sc = |v| win::scale(v, dpi);
     let margin = sc(4);
     let radius = (d / 2 - margin) as f32;
-    // Vertical gradient body.
-    let (top, bottom) = (0x2c_4156u32, 0x14_202au32);
-    let row_color = |y: i32| blend(top, bottom, (y.clamp(0, d - 1) * 255 / (d - 1).max(1)) as u32);
-    for (index, p) in s.pixels().iter_mut().enumerate() {
-        *p = row_color(index as i32 / d);
-    }
-    ring_arc(s, radius - 0.5, 1.0, (0.0, 360.0), |_, _| (0xff_ffff, 34));
+    lit_body(s, radius);
     let rim = dib(accent);
     let thick = sc(3).max(2) as f32;
     if locked {
@@ -207,7 +216,7 @@ pub fn circle(s: &mut Surface, dpi: u32, name: &str, count: usize, locked: bool,
             if locked {
                 let side = sc(22);
                 let y = d * 57 / 100 - side / 2;
-                let behind = dib(row_color(y + side / 2));
+                let behind = dib(body_color(y + side / 2, d));
                 if let Some(lock) = crate::dock::lock_surface_tint(side, behind, true, SUBTEXT) {
                     unsafe {
                         windows_sys::Win32::Graphics::Gdi::BitBlt(
@@ -224,13 +233,21 @@ pub fn circle(s: &mut Surface, dpi: u32, name: &str, count: usize, locked: bool,
                     };
                 }
             }
-            let count_rect = win::rect(pad, d * 67 / 100, d - pad, d * 85 / 100);
-            text(dc, &count.to_string(), count_rect, SUBTEXT, &small, DT_CENTER | DT_SINGLELINE | DT_VCENTER);
+            let count_rect = win::rect(sc(8), d * 67 / 100, d - sc(8), d * 85 / 100);
+            text(dc, detail, count_rect, SUBTEXT, &small, DT_CENTER | DT_SINGLELINE | DT_VCENTER | DT_END_ELLIPSIS);
         }
         look::Art::File(icon) => {
             let px = d * look::ICON_PERCENT / 100;
-            draw_icon(*icon, (d - px) / 2, d * 40 / 100 - px / 2, px);
-            caption(65);
+            if detail.is_empty() {
+                draw_icon(*icon, (d - px) / 2, d * 40 / 100 - px / 2, px);
+                caption(65);
+            } else {
+                // The open ring's hub also has to say which page it shows.
+                draw_icon(*icon, (d - px * 3 / 4) / 2, d * 14 / 100, px * 3 / 4);
+                caption(51);
+                let detail_rect = win::rect(pad, d * 70 / 100, d - pad, d * 85 / 100);
+                text(dc, detail, detail_rect, SUBTEXT, &small, DT_CENTER | DT_SINGLELINE | DT_VCENTER | DT_END_ELLIPSIS);
+            }
         }
         look::Art::Items(_, icons) => {
             let px = d * look::CONTENT_PERCENT / 100;
@@ -282,9 +299,27 @@ pub struct RingView<'a> {
     pub search: Option<(&'a str, usize)>,
     pub slots: &'a [SlotView<'a>],
     pub hover: Option<usize>,
-    pub recent: bool,
     pub insertion: Option<(usize, bool)>,
     pub accent: u32,
+    /// What the closed circle shows; only a picture appears in the hub.
+    pub hub: &'a look::Art,
+}
+
+/// Lays a premultiplied image over an opaque one with its top-left corner at `(x, y)`.
+fn composite(base: &mut Surface, top: &mut Surface, x: i32, y: i32) {
+    let (bw, bh, tw) = (base.w, base.h, top.w);
+    let under = base.pixels();
+    for (index, p) in top.pixels().iter().enumerate() {
+        let (tx, ty) = (x + index as i32 % tw, y + index as i32 / tw);
+        let alpha = p >> 24;
+        if alpha == 0 || tx < 0 || ty < 0 || tx >= bw || ty >= bh {
+            continue;
+        }
+        let at = (ty * bw + tx) as usize;
+        let below = under[at];
+        let channel = |shift: u32| (((p >> shift) & 255) + (((below >> shift) & 255) * (255 - alpha) + 127) / 255) << shift;
+        under[at] = (below & 0xff00_0000) | channel(16) | channel(8) | channel(0);
+    }
 }
 
 /// An open ring: rim, centre disc with title/subtitle, and up to `PER_PAGE` slots.
@@ -293,32 +328,25 @@ pub fn ring(s: &mut Surface, dpi: u32, m: &Metrics, v: &RingView) {
     let size = s.w;
     let c = size / 2;
     let sc = |x| win::scale(x, dpi);
-    let bg = if v.recent { RECENT_BG } else { CIRCLE_BG };
-    fill_rect(dc, &win::rect(0, 0, size, size), v.accent);
-    let rim = sc(3).max(2);
-    fill_disc(s, &win::rect(rim, rim, size - rim, size - rim), bg);
-    fill_disc(s, &square(c, c, m.circle_d), v.accent);
-    fill_disc(s, &square(c, c, m.circle_d - sc(4)), CENTER_BG);
+    let edge = m.ring_r as f32;
+    lit_body(s, edge);
+    ring_arc(s, edge - sc(3).max(2) as f32 / 2.0, sc(2).max(2) as f32, (0.0, 360.0), |_, _| (dib(v.accent), 255));
+    // The hub is the closed circle itself, so opening it does not change its look.
+    let searching = v.search.is_some();
+    let results = v.search.map(|(_, n)| format!("{n} {}", crate::i18n::choose("sonuç", "results")));
+    if let Some(mut hub) = Surface::new(m.circle_d, m.circle_d) {
+        let none = look::Art::None;
+        let art = if searching { &none } else { v.hub };
+        circle(&mut hub, dpi, v.title, results.as_deref().unwrap_or(v.subtitle), false, v.accent, art);
+        composite(s, &mut hub, c - m.circle_d / 2, c - m.circle_d / 2);
+    }
+    unsafe { SetBkMode(dc, TRANSPARENT as i32) };
     unsafe { SetBkMode(dc, TRANSPARENT as i32) };
     let bold = Font::new(dpi, true, 100);
     let small = Font::new(dpi, false, 100);
-    let inner = m.circle_d / 2 - sc(8);
-    text(
-        dc,
-        v.title,
-        win::rect(
-            c - m.circle_d / 2 + sc(10),
-            c - m.circle_d / 2 + m.circle_d * 20 / 100,
-            c + m.circle_d / 2 - sc(10),
-            c - m.circle_d / 2 + m.circle_d * 46 / 100,
-        ),
-        TEXT,
-        &bold,
-        DT_CENTER | DT_WORDBREAK | DT_EDITCONTROL | DT_END_ELLIPSIS,
-    );
-    let count_font = Font::new(dpi, false, COUNT_PERCENT);
-    if let Some((query, count)) = v.search {
-        // Fixed centre bands keep query/result feedback from moving the title.
+    if let Some((query, _)) = v.search {
+        // Between the title and the result count, so typing never moves either.
+        let inner = m.circle_d / 2 - sc(8);
         text(
             dc,
             &format!("{}: {query}", crate::i18n::choose("Ara", "Search")),
@@ -326,23 +354,6 @@ pub fn ring(s: &mut Surface, dpi: u32, m: &Metrics, v: &RingView) {
             crate::theme::MINT,
             &small,
             DT_CENTER | DT_SINGLELINE | DT_VCENTER | DT_END_ELLIPSIS,
-        );
-        text(
-            dc,
-            &format!("{count} {}", crate::i18n::choose("sonuç", "results")),
-            win::rect(c - inner, c - m.circle_d / 2 + m.circle_d * 65 / 100, c + inner, c - m.circle_d / 2 + m.circle_d * 86 / 100),
-            if count == 0 { ACCENT } else { crate::theme::MINT },
-            &count_font,
-            DT_CENTER | DT_SINGLELINE | DT_VCENTER | DT_END_ELLIPSIS,
-        );
-    } else {
-        text(
-            dc,
-            v.subtitle,
-            win::rect(c - inner, c - m.circle_d / 2 + m.circle_d * 65 / 100, c + inner, c - m.circle_d / 2 + m.circle_d * 86 / 100),
-            SUBTEXT,
-            &count_font,
-            DT_CENTER | DT_VCENTER | DT_SINGLELINE | DT_END_ELLIPSIS,
         );
     }
 
@@ -422,7 +433,7 @@ mod tests {
         for dpi in [96, 120, 144, 192] {
             let d = geom::metrics(dpi).circle_d;
             let mut surface = Surface::new(d, d).expect("native test DIB");
-            circle(&mut surface, dpi, "APPS", 4, false, ACCENT, &look::Art::None);
+            circle(&mut surface, dpi, "APPS", "4", false, ACCENT, &look::Art::None);
             let to_bgra = |c: u32| ((c & 0xff) << 16) | (c & 0xff00) | ((c >> 16) & 0xff);
             let accent = to_bgra(ACCENT);
             let background = to_bgra(CIRCLE_BG);
@@ -449,24 +460,23 @@ mod tests {
             let m = geom::metrics(dpi);
             let mut normal = Surface::new(m.circle_d, m.circle_d).unwrap();
             let mut locked = Surface::new(m.circle_d, m.circle_d).unwrap();
-            circle(&mut normal, dpi, "Music", 4, false, ACCENT, &look::Art::None);
-            circle(&mut locked, dpi, "Music", 4, true, ACCENT, &look::Art::None);
+            circle(&mut normal, dpi, "Music", "4", false, ACCENT, &look::Art::None);
+            circle(&mut locked, dpi, "Music", "4", true, ACCENT, &look::Art::None);
             assert_ne!(normal.pixels(), locked.pixels());
             let side = m.ring_r * 2;
             let mut a = Surface::new(side, side).unwrap();
             let mut b = Surface::new(side, side).unwrap();
             let mut v = RingView {
+                hub: &look::Art::None,
                 title: "Title",
                 subtitle: "4",
                 search: None,
                 slots: &[],
                 hover: None,
-                recent: false,
                 insertion: None,
                 accent: ACCENT,
             };
             ring(&mut a, dpi, &m, &v);
-            v.recent = true;
             ring(&mut b, dpi, &m, &v);
             assert_eq!(a.pixels(), b.pixels());
             assert_ne!(CIRCLE_BG, CENTER_BG);
@@ -485,11 +495,11 @@ mod tests {
         let m = geom::metrics(dpi);
         let d = m.circle_d;
         let mut s = Surface::new(d, d).unwrap();
-        circle(&mut s, dpi, "Kitaplar ve Dergiler", 128, false, ACCENT, &look::Art::None);
+        circle(&mut s, dpi, "Kitaplar ve Dergiler", "128", false, ACCENT, &look::Art::None);
         geom::mask_disc(s.pixels(), d as usize, d as usize, d as f32 / 2.0);
         save_bmp(&std::env::temp_dir().join("desktuk-preview-circle.bmp"), s.pixels(), d as usize, d as usize);
 
-        circle(&mut s, dpi, "Music", 128, true, ACCENT, &look::Art::None);
+        circle(&mut s, dpi, "Music", "128", true, ACCENT, &look::Art::None);
         geom::mask_disc(s.pixels(), d as usize, d as usize, d as f32 / 2.0);
         save_bmp(&std::env::temp_dir().join("desktuk-preview-locked.bmp"), s.pixels(), d as usize, d as usize);
 
@@ -506,12 +516,12 @@ mod tests {
             dpi,
             &m,
             &RingView {
+                hub: &look::Art::None,
                 title: "Music",
                 subtitle: "21-40 / 300",
                 search: None,
                 slots: &slots,
                 hover: Some(5),
-                recent: false,
                 insertion: None,
                 accent: ACCENT,
             },
