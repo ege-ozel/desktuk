@@ -167,7 +167,7 @@ fn size(page: u8, dpi: u32) -> (i32, i32) {
     if page == GUIDE {
         (scale(540, dpi), scale(710, dpi))
     } else {
-        (scale(380, dpi), scale(520, dpi))
+        (scale(380, dpi), scale(598, dpi))
     }
 }
 
@@ -477,28 +477,56 @@ fn paint_settings(dc: windows_sys::Win32::Graphics::Gdi::HDC, dpi: u32) {
         DT_CENTER | DT_VCENTER | DT_SINGLELINE,
     );
 
-    rounded(dc, text_rect(18, 430, 344, 68, dpi), dpi, crate::theme::RAISED, crate::theme::BORDER);
+    let shortcut = app().board.try_borrow().map(|b| b.search_hotkey).unwrap_or(true);
+    rounded(dc, text_rect(18, 430, 344, 68, dpi), dpi, crate::theme::SURFACE, crate::theme::BORDER);
+    color_text(
+        dc,
+        &format!("{}: {}", t("Arama kısayolu", "Search shortcut"), crate::hotkey::LABEL),
+        text_rect(32, 439, 264, 24, dpi),
+        dpi,
+        crate::theme::TEXT,
+        true,
+        100,
+        DT_LEFT | DT_VCENTER | DT_SINGLELINE,
+    );
+    color_text(
+        dc,
+        if shortcut && !crate::hotkey::registered() {
+            t("Başka bir uygulama kullanıyor", "Another app is using it")
+        } else {
+            t("Her yerden tüm dosyalarda ara", "Search all files from anywhere")
+        },
+        text_rect(32, 463, 270, 20, dpi),
+        dpi,
+        crate::theme::MUTED,
+        false,
+        90,
+        DT_LEFT | DT_VCENTER | DT_SINGLELINE,
+    );
+    draw_icon_toggle(dc, dpi, 304, 445, shortcut && crate::hotkey::registered(), "⌕");
+
+    rounded(dc, text_rect(18, 508, 344, 68, dpi), dpi, crate::theme::RAISED, crate::theme::BORDER);
     color_text(
         dc,
         t("Hızlı kılavuzu aç", "Open the quick guide"),
-        text_rect(32, 449, 280, 30, dpi),
+        text_rect(32, 527, 280, 30, dpi),
         dpi,
         crate::theme::ACCENT,
         true,
         105,
         DT_LEFT | DT_VCENTER | DT_SINGLELINE,
     );
-    color_text(dc, "›", text_rect(328, 447, 22, 34, dpi), dpi, crate::theme::MINT, true, 150, DT_CENTER | DT_VCENTER | DT_SINGLELINE);
+    color_text(dc, "›", text_rect(328, 525, 22, 34, dpi), dpi, crate::theme::MINT, true, 150, DT_CENTER | DT_VCENTER | DT_SINGLELINE);
 }
 
 fn guide_topics(english: bool) -> [(&'static str, &'static str); 9] {
     if english {
         [
-            ("Circles", "Hover over a circle to reveal its contents."),
+            ("Circles", "Rest on a circle to open it; right-click picks its colour."),
             ("Move", "Drag a centre or blank area with the left button."),
             ("Files", "Click to open. Dragging to another circle moves its reference."),
             ("Drag out", "Just drag a file onto another app; no key needed. The source stays put."),
-            ("Search", "Type over an open circle; name prefixes appear first."),
+            ("Search", "Ctrl+Alt+D, or type over a circle (click it first in other apps)."),
             ("Pages", "Scroll the wheel or click the centre to change pages."),
             ("Lock", "Stops hover opening and show/hide. Panel search still works."),
             ("Grid", "Choose a grid for future drops or align existing circles."),
@@ -506,11 +534,11 @@ fn guide_topics(english: bool) -> [(&'static str, &'static str); 9] {
         ]
     } else {
         [
-            ("Çemberler", "İçeriğini görmek için çemberin üzerine gelin."),
+            ("Çemberler", "Açmak için üzerinde bekleyin; sağ tıkla rengini seçin."),
             ("Taşıma", "Merkezden veya boş alandan sol tuşla sürükleyin."),
             ("Dosyalar", "Açmak için tıklayın; başka çembere sürüklemek başvuruyu taşır."),
             ("Dışarı sürükleme", "Dosyayı başka uygulamaya sürükleyin; tuş gerekmez, kaynak kalır."),
-            ("Arama", "Açık çemberin üzerinde yazın; ad başlangıçları önce eşleşir."),
+            ("Arama", "Ctrl+Alt+D ya da çember üzerinde yazın (başka uygulamada önce tıklayın)."),
             ("Sayfalar", "Sayfayı değiştirmek için tekerleği veya merkezi kullanın."),
             ("Kilit", "Üzerine gelince açılmayı ve göster/gizleyi durdurur."),
             ("Izgara", "Yeni bırakmalar için ızgara seçin veya çemberleri hizalayın."),
@@ -724,6 +752,8 @@ fn click(hwnd: HWND, x: i32, y: i32) {
             app().save_config();
         }
     } else if (430..=498).contains(&y) {
+        toggle_shortcut();
+    } else if (508..=576).contains(&y) {
         PAGE.set(GUIDE);
         let (w, h) = size(GUIDE, dpi);
         let rect = win::window_rect(hwnd);
@@ -737,6 +767,16 @@ fn click(hwnd: HWND, x: i32, y: i32) {
         }
     }
     unsafe { InvalidateRect(hwnd, std::ptr::null(), 1) };
+}
+
+fn toggle_shortcut() {
+    let enabled = {
+        let Ok(mut board) = app().board.try_borrow_mut() else { return };
+        board.search_hotkey = !board.search_hotkey;
+        board.search_hotkey
+    };
+    crate::hotkey::apply(enabled);
+    app().save_config();
 }
 
 fn set_language(english: bool) {

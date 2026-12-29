@@ -81,7 +81,8 @@ Grid selection keeps the current layout in place; it snaps subsequent drag relea
 
 ## Find it without the hunt
 
-**On a circle:** hover to open it and start typing, even one letter. A native text
+**Anywhere:** press Ctrl+Alt+D to search every file. **On a circle:** open it and
+start typing, even one letter (click the ring first while another app is in front). A native text
 field appears. **The first result is highlighted**, including before you type.
 Up/Down moves the selection; Enter opens the highlighted item. Moving over a file
 highlights that file instead. Escape clears the search; closing the circle resets it.

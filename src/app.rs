@@ -249,6 +249,11 @@ pub fn run() -> i32 {
     let mut board = saved.as_ref().map(|c| c.board.clone()).unwrap_or_default();
     if saved.is_none() {
         board.grid = 4;
+        // The self-test keeps the fixed default; a person gets Windows' own language.
+        if !args.selftest {
+            let language = unsafe { windows_sys::Win32::Globalization::GetUserDefaultUILanguage() };
+            board.english = !speaks_turkish(language);
+        }
     }
     let panel_items = saved.as_ref().map(|c| c.items.clone()).unwrap_or_default();
     let paths: Vec<PathBuf> = if !args.items.is_empty() {
@@ -304,6 +309,8 @@ pub fn run() -> i32 {
     if ui == Ui::Circles {
         circles::start();
         crate::dock::create();
+        let shortcut = a.board.borrow().search_hotkey;
+        crate::hotkey::apply(shortcut);
     } else {
         node::register_class();
         if let Err(e) = node::create() {
@@ -357,6 +364,11 @@ pub fn run() -> i32 {
     let code = selftest::exit_code();
     dlog!("exit code={code}");
     code
+}
+
+/// Primary language id 0x1F is Turkish; the low ten bits name the language.
+fn speaks_turkish(language: u16) -> bool {
+    language & 0x3ff == 0x1f
 }
 
 /// The message loop. Besides messages it waits on the Desktop folder change handles of the
@@ -584,6 +596,10 @@ unsafe extern "system" fn controller_proc(hwnd: HWND, msg: u32, wparam: WPARAM, 
             tray::on_message(hwnd, wparam, lparam);
             0
         }
+        WM_HOTKEY if wparam == crate::hotkey::ID as usize => {
+            circles::launcher::open_centered();
+            0
+        }
         WM_APP_SHOW => {
             show();
             0
@@ -704,5 +720,15 @@ unsafe extern "system" fn controller_proc(hwnd: HWND, msg: u32, wparam: WPARAM, 
             0
         }
         _ => DefWindowProcW(hwnd, msg, wparam, lparam),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    #[test]
+    fn first_run_language_follows_windows() {
+        assert!(super::speaks_turkish(0x041f));
+        assert!(!super::speaks_turkish(0x0409));
+        assert!(!super::speaks_turkish(0x0407));
     }
 }

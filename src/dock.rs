@@ -451,10 +451,6 @@ fn preserve_dock(position: &mut WINDOWPOS) {
     position.hwndInsertAfter = HWND_TOPMOST;
 }
 
-pub(crate) fn window() -> HWND {
-    WINDOW.get()
-}
-
 pub fn contains_screen(point: POINT) -> bool {
     WINDOW.with(|window| {
         let hwnd = window.get();

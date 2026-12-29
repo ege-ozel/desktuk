@@ -6,7 +6,7 @@
 
 ### 1. Çemberleri kullanın
 
-Çemberin üzerine gelerek içeriğini görün. Dosya simgesine tıklayarak açın. Çemberler dosyaların yollarını saklar; gerçek dosyaları taşımaz. Explorer'dan bir çembere dosya veya kısayol bırakabilirsiniz.
+Açmak için çemberin üzerinde kısa süre bekleyin ya da tıklayın; halkanın boyu içeriğe göre (8, 14 veya 20 yer) belirlenir. Sağ tık menüsündeki Renk ile çemberleri ayırın. Dosya simgesine tıklayarak açın. Çemberler dosyaların yollarını saklar; gerçek dosyaları taşımaz. Explorer'dan bir çembere dosya veya kısayol bırakabilirsiniz.
 
 ### 2. Düzenleyin ve taşıyın
 
@@ -14,7 +14,9 @@ Sağ tık menüsünden çember veya grup oluşturun, adlandırın ve düzenleyin
 
 ### 3. Çemberde arayın
 
-Açık çember üzerinde yazmaya başlayın; tek harf yeterlidir. Önce adı sorguyla başlayanlar, ardından sorguyu içinde bulunduranlar görünür. Her iki eşleşme grubunda mevcut sıra korunur. İlk öğe, yazmadan önce de vurguludur. Yukarı/aşağı oklar seçimi değiştirir; Enter vurgulananı açar. Fareyle bir dosyaya gelmek hover vurgusuna öncelik verir.
+Açık çember üzerinde yazmaya başlayın; tek harf yeterlidir. Önce adı sorguyla başlayanlar, ardından sorguyu içinde bulunduranlar görünür. Her iki eşleşme grubunda mevcut sıra korunur. Masaüstü ya da DeskTuk öndeyken doğrudan yazabilirsiniz; başka bir uygulamada çalışırken önce halkaya tıklayın, böylece yazdıklarınız yanlışlıkla aramaya gitmez. İlk öğe vurguludur; yukarı/aşağı oklar ve Enter, halkaya tıkladıktan veya aramaya başladıktan sonra çalışır.
+
+**Ctrl+Alt+D** her yerden, imlecin olduğu monitörde tüm dosyalar aramasını açar: yazın ve Enter'a basın. Ctrl+Enter dosyayı klasöründe gösterir, Alt+1..9 sıradaki sonucu açar, Esc kapatır. Kısayol Ayarlar'dan kapatılabilir; başka bir uygulama kullanıyorsa orada yazar. Fareyle bir dosyaya gelmek hover vurgusuna öncelik verir.
 
 ### 4. Arama metnini düzenleyin
 
@@ -60,7 +62,7 @@ Panelin sağ tık menüsündeki Çemberler bölümünden de dosya açabilirsiniz
 
 ### 1. Use your circles
 
-Hover over a circle to reveal its contents. Click a file icon to open it. Circles store path references; they do not move the original files. Drop files or shortcuts from Explorer onto a circle to add them.
+Rest the pointer on a circle for a moment, or click it, to open it; the ring has 8, 14 or 20 places depending on its contents. Pick a rim colour with Colour in the right-click menu. Click a file icon to open it. Circles store path references; they do not move the original files. Drop files or shortcuts from Explorer onto a circle to add them.
 
 ### 2. Organize and move
 
@@ -68,7 +70,9 @@ Use the context menu to create and manage circles or groups. Dragging a file to 
 
 ### 3. Search a circle
 
-Type over an open circle; one character is enough. Names starting with your query come first, followed by names containing it. Existing order is preserved within each match group. The first item is highlighted even before typing. Up/Down changes selection; Enter opens the highlighted item. Hovering a file gives its pointer highlight priority.
+Type over an open circle; one character is enough. Names starting with your query come first, followed by names containing it. Existing order is preserved within each match group. You can type straight away while the Desktop or DeskTuk is in front; while working in another app, click the ring first, so your typing is not taken by accident. The first item is highlighted; Up/Down and Enter work once you have clicked the ring or started a query.
+
+**Ctrl+Alt+D** opens a search of all files from anywhere, on the pointer's monitor: type and press Enter. Ctrl+Enter shows the file in its folder, Alt+1..9 opens that result, Escape closes. It can be turned off in Settings, which also says when another app owns the shortcut. Hovering a file gives its pointer highlight priority.
 
 ### 4. Edit your query
 

@@ -46,6 +46,8 @@ pub struct Board {
     /// Global work-area grid: 0 = off, otherwise 2, 3, 4, 6 or 8 cells per axis.
     pub grid: u8,
     pub always_on_top: bool,
+    /// The global "search all files" shortcut.
+    pub search_hotkey: bool,
 }
 
 impl Default for Board {
@@ -62,6 +64,7 @@ impl Default for Board {
             dock_edge: None,
             grid: 0,
             always_on_top: true,
+            search_hotkey: true,
         }
     }
 }
@@ -333,6 +336,7 @@ impl Board {
                 self.grid = value.trim().parse::<u8>().ok().filter(|n| matches!(n, 2..=4 | 6 | 8)).unwrap_or(0);
             }
             "language" => self.english = value.trim() == "en",
+            "search_hotkey" => self.search_hotkey = value.trim() != "0",
             "usage_tips" => self.hints = value.trim() != "0",
             "menu_text_scale" => {
                 self.menu_text_scale = value.trim().parse::<u8>().ok().filter(|n| matches!(n, 90 | 100 | 110)).unwrap_or(90);
@@ -422,6 +426,9 @@ impl Board {
         s += "always_on_top=1\n";
         if self.english {
             s += "language=en\n";
+        }
+        if !self.search_hotkey {
+            s += "search_hotkey=0\n";
         }
         if !self.hints {
             s += "usage_tips=0\n";

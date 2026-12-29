@@ -7,7 +7,7 @@ use windows_sys::Win32::Foundation::{GetLastError, ERROR_CLASS_ALREADY_EXISTS, H
 use windows_sys::Win32::Graphics::Gdi::*;
 use windows_sys::Win32::System::LibraryLoader::GetModuleHandleW;
 use windows_sys::Win32::UI::Controls::{DRAWITEMSTRUCT, EM_SETSEL, MEASUREITEMSTRUCT, ODS_SELECTED};
-use windows_sys::Win32::UI::HiDpi::GetDpiForWindow;
+use windows_sys::Win32::UI::HiDpi::{GetDpiForMonitor, GetDpiForWindow, MDT_EFFECTIVE_DPI};
 use windows_sys::Win32::UI::Input::KeyboardAndMouse::*;
 use windows_sys::Win32::UI::Shell::{DefSubclassProc, RemoveWindowSubclass, SetWindowSubclass};
 use windows_sys::Win32::UI::WindowsAndMessaging::*;
@@ -118,6 +118,16 @@ pub fn open_from_catalog(target: Option<Target>, owner: HWND, anchor: RECT) {
     let dpi = unsafe { GetDpiForWindow(owner) }.max(96);
     let target = target.map(SearchTarget::Circle).unwrap_or(SearchTarget::All);
     create(Some(target), POINT { x: anchor.left, y: anchor.top }, "", dpi, Some((owner, anchor)));
+}
+/// The keyboard shortcut: all files, on the monitor the pointer is on.
+pub fn open_centered() {
+    let mut at = POINT { x: 0, y: 0 };
+    let (mut dpi, mut dpi_y) = (96, 96);
+    unsafe {
+        GetCursorPos(&mut at);
+        GetDpiForMonitor(MonitorFromPoint(at, MONITOR_DEFAULTTONEAREST), MDT_EFFECTIVE_DPI, &mut dpi, &mut dpi_y);
+    }
+    create(Some(SearchTarget::All), at, "", dpi.max(96), None);
 }
 pub fn edit_ring(at: POINT, initial: &str, dpi: u32) {
     if handles().is_none() {
@@ -260,8 +270,8 @@ fn create(target: Option<SearchTarget>, at: POINT, initial: &str, dpi: u32, orig
         );
         (rect.0, rect.1)
     } else if target.is_some() {
-        let dock = win::window_rect(crate::dock::window());
-        (if dock.right + w + sc(4) <= mi.rcWork.right { dock.right + sc(4) } else { dock.left - w - sc(4) }, at.y)
+        let work = mi.rcWork;
+        (work.left + (work.right - work.left - w) / 2, work.top + (work.bottom - work.top - h) / 3)
     } else if let Some((bounds, center, circle_d)) = super::ring::search_area() {
         let left = bounds.left - mi.rcWork.left - sc(8);
         let right = mi.rcWork.right - bounds.right - sc(8);
@@ -526,6 +536,19 @@ fn activate() {
         _ => {}
     }
 }
+/// Ctrl+Enter shows the selected file in its folder.
+fn reveal() {
+    let Some((_, _, list)) = handles() else { return };
+    if list.is_null() {
+        return;
+    }
+    let index = unsafe { SendMessageW(list, LB_GETCURSEL, 0, 0) }.max(0);
+    let slot = ACTIVE.with(|s| s.borrow().as_ref().and_then(|s| s.matches.get(index as usize).cloned()));
+    if let Some(SlotRef::Item(path)) = slot {
+        close();
+        crate::items::open_location(&path);
+    }
+}
 fn navigate(target: Target) {
     let target = SearchTarget::Circle(target);
     let base = refs(target);
@@ -577,6 +600,22 @@ unsafe extern "system" fn input_proc(hwnd: HWND, msg: u32, w: WPARAM, l: LPARAM,
             }
             0
         }
+        WM_KEYDOWN if w == VK_RETURN as usize && GetKeyState(VK_CONTROL as i32) < 0 => {
+            reveal();
+            0
+        }
+        // Alt+1..9 opens that result.
+        WM_SYSKEYDOWN if (0x31..=0x39).contains(&w) => {
+            if let Some((h, _, list)) = handles() {
+                let row = w - 0x31;
+                if !list.is_null() && (row as isize) < SendMessageW(list, LB_GETCOUNT, 0, 0) {
+                    SendMessageW(list, LB_SETCURSEL, row, 0);
+                    PostMessageW(h, OPEN, 0, 0);
+                }
+            }
+            0
+        }
+        WM_SYSCHAR if (0x31..=0x39).contains(&w) => 0,
         WM_KEYDOWN if w == VK_RETURN as usize => {
             if let Some((h, _, list)) = handles() {
                 if list.is_null() {
@@ -623,7 +662,7 @@ unsafe extern "system" fn input_proc(hwnd: HWND, msg: u32, w: WPARAM, l: LPARAM,
             }
             0
         }
-        WM_CHAR if matches!(w, 1 | 9 | 13 | 27) => 0,
+        WM_CHAR if matches!(w, 1 | 9 | 10 | 13 | 27) => 0,
         WM_CHAR if w >= 32 || w == 8 => {
             if let Some((_, edit, list)) = handles() {
                 if hwnd == list {

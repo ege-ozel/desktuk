@@ -18,6 +18,7 @@ mod dock_drag;
 mod dock_layout;
 mod hint;
 mod host;
+mod hotkey;
 mod i18n;
 mod items;
 mod node;

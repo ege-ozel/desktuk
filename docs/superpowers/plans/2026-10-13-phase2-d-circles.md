@@ -2172,11 +2172,16 @@ run for this build; version still 0.1.0; no first-run welcome; no crash log
 
 Source: `../reviews/2026-12-29-ux-market.md`.
 
-- [ ] Hover typing only when the ring was clicked or the Desktop/DeskTuk is in front;
+- [x] Hover typing only when the ring was clicked or the Desktop/DeskTuk is in front;
       Up/Down/Enter need a click or a query. Ring opens after 150 ms; click is immediate.
-- [ ] Ring size follows content (8 / 14 / 20 slots), fixed while open.
-- [ ] Per-circle colour and rounded slot highlight.
-- [ ] Ctrl+Alt+D opens All search on the pointer's monitor (Settings toggle, conflict
+- [x] Ring size follows content (8 / 14 / 20 slots), fixed while open.
+- [x] Per-circle colour and rounded slot highlight.
+- [x] Ctrl+Alt+D opens All search on the pointer's monitor (Settings toggle, conflict
       notice); Ctrl+Enter shows the file in its folder, Alt+1..9 opens a result.
-- [ ] First-run language follows Windows.
-- [ ] Guide, tips, fmt, release Clippy, tests, release build.
+- [x] First-run language follows Windows.
+- [x] Guide, tips, fmt, release Clippy, tests, release build.
+- [ ] Owner verifies physically (not run): typing in another app over a circle,
+      150 ms feel, ring sizes, colours, the shortcut and Ctrl+Enter / Alt+1..9.
+
+Not done from the research: single-click in lists (a double-click would open twice),
+centred search results in the ring, a hover-delay setting, a changeable shortcut.

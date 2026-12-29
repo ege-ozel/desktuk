@@ -16,7 +16,7 @@ Keep this guide under 100 lines. Live Git/CI outrank snapshots.
   D44-D57 CI intentionally skipped; owner requests manual tests first. Installed: LOCALAPPDATA/Programs/DeskTuk/DeskTuk.exe.
 - Dock uses native icon-title text. Compact: 64x132 DIP; expanded width: 168 DIP.
   D74 All/Tümü searches Recent and all circle/group references. Collapse is session-only; right-click/tray restore it. Sizes: docs/dock-geometry.md.
-- Pointer entry opens immediately with a short eased reveal; closing takes 110 ms.
+- D79: 150 ms hover delay (click immediate), 8/14/20 rings, circle colours, Ctrl+Alt+D All search, hover typing gated by focus/click; physical checks pending. Closing takes 110 ms.
   Circle surfaces use pixel-coverage blending. No new dependencies or idle polling.
 - Release review: ../reviews/2026-10-23-release-readiness.md (D55 candidate, unsigned).
 - D32/D33 harden item capture/drop cancellation, defer refresh while interacting, D77: plain drag over another app exports a copy (Ctrl no longer needed); real drop unverified, not installed. D78: icon changes refresh, drag image, list drag-out; physical checks pending.
