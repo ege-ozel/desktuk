@@ -2167,3 +2167,16 @@ Release blockers still open: installer not rebuilt (Inno Setup not found on this
 machine now) and unsigned (SmartScreen warning); no clean install/upgrade/uninstall
 run for this build; version still 0.1.0; no first-run welcome; no crash log
 (`panic = "abort"`); memory of this build not measured (installed D74: 16 MB private).
+
+### D79: Calm circle and summon-and-type (owner chose UX directions A + B, 2026-12-29)
+
+Source: `../reviews/2026-12-29-ux-market.md`.
+
+- [ ] Hover typing only when the ring was clicked or the Desktop/DeskTuk is in front;
+      Up/Down/Enter need a click or a query. Ring opens after 150 ms; click is immediate.
+- [ ] Ring size follows content (8 / 14 / 20 slots), fixed while open.
+- [ ] Per-circle colour and rounded slot highlight.
+- [ ] Ctrl+Alt+D opens All search on the pointer's monitor (Settings toggle, conflict
+      notice); Ctrl+Enter shows the file in its folder, Alt+1..9 opens a result.
+- [ ] First-run language follows Windows.
+- [ ] Guide, tips, fmt, release Clippy, tests, release build.

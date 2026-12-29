@@ -26,6 +26,9 @@ use crate::{dlog, win};
 
 const CLASS: &str = "DeskTuk.Circle";
 const WM_DRAG_POINTER: u32 = WM_APP + 42;
+/// Pointer rest before a ring opens, so passing over a circle does not open it.
+const HOVER_MS: u32 = 150;
+const TIMER_HOVER: usize = 1;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Which {
@@ -64,6 +67,8 @@ thread_local! {
     static POINTER: Cell<Option<(POINT, bool)>> = const { Cell::new(None) };
     static POINTER_ROUTE: Cell<bool> = const { Cell::new(false) };
     static PRESS_ID: Cell<usize> = const { Cell::new(0) };
+    /// Circle whose hover timer is running; further moves must not restart it.
+    static HOVER: Cell<HWND> = const { Cell::new(std::ptr::null_mut()) };
 }
 
 pub fn register_class() {
@@ -266,6 +271,7 @@ fn begin_press(hwnd: HWND, at: POINT, button: u16) {
 }
 
 fn begin_press_from(hwnd: HWND, at: POINT, button: u16, origin: Option<(i32, i32)>) {
+    cancel_hover();
     super::grid_overlay::close();
     if let Some(old) = PRESS.take() {
         super::drag_capture::end(old.hwnd);
@@ -333,7 +339,29 @@ fn on_move(hwnd: HWND, lparam: LPARAM) {
         move_press(hwnd, mouse_point(hwnd, lparam));
         return;
     }
-    if !ring::is_open_for(hwnd) {
+    if !ring::is_open_for(hwnd) && HOVER.get() != hwnd {
+        cancel_hover();
+        if unsafe { SetTimer(hwnd, TIMER_HOVER, HOVER_MS, None) } != 0 {
+            HOVER.set(hwnd);
+        }
+    }
+}
+
+fn cancel_hover() {
+    let hwnd = HOVER.replace(std::ptr::null_mut());
+    if !hwnd.is_null() {
+        unsafe { KillTimer(hwnd, TIMER_HOVER) };
+    }
+}
+
+/// The delay elapsed: open only if the pointer still rests on the disc.
+fn hover_elapsed(hwnd: HWND) {
+    cancel_hover();
+    let at = cursor_pos();
+    let r = win::window_rect(hwnd);
+    let radius = (r.right - r.left) / 2;
+    let (dx, dy) = (at.x - (r.left + radius), at.y - (r.top + radius));
+    if dx * dx + dy * dy <= radius * radius && !ring::is_open_for(hwnd) {
         if let Some(w) = super::which_of(hwnd) {
             ring::open(hwnd, w.target());
         }
@@ -356,8 +384,11 @@ pub fn end_press(hwnd: HWND, released: bool) {
     if p.moving {
         let r = win::window_rect(hwnd);
         super::moved(which, (r.left, r.top));
-    } else if released && p.button == VK_LBUTTON && !ring::center_click(hwnd) {
-        ring::open(hwnd, which.target());
+    } else if released && p.button == VK_LBUTTON {
+        if !ring::center_click(hwnd) {
+            ring::open(hwnd, which.target());
+        }
+        ring::engage(hwnd);
     }
     super::interaction_ended();
 }
@@ -400,6 +431,10 @@ unsafe extern "system" fn circle_proc(hwnd: HWND, msg: u32, wparam: WPARAM, lpar
             }
             0
         }
+        WM_TIMER if wparam == TIMER_HOVER => {
+            hover_elapsed(hwnd);
+            0
+        }
         WM_LBUTTONDOWN => {
             super::rename::commit_active();
             begin_press(hwnd, mouse_point(hwnd, lparam), VK_LBUTTON);
@@ -433,6 +468,9 @@ unsafe extern "system" fn circle_proc(hwnd: HWND, msg: u32, wparam: WPARAM, lpar
             0
         }
         WM_DESTROY => {
+            if HOVER.get() == hwnd {
+                cancel_hover();
+            }
             if is_pressed(hwnd) {
                 PRESS.take();
                 POINTER.set(None);

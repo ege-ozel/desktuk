@@ -47,7 +47,10 @@ unsafe extern "system" fn keyboard(code: i32, message: WPARAM, data: LPARAM) -> 
                         return 1;
                     }
                     let editor = super::launcher::hover_editor();
-                    let navigate = !down(VK_SHIFT) && !down(VK_CONTROL) && matches!(vk as u16, VK_UP | VK_DOWN | VK_RETURN);
+                    let navigate = !down(VK_SHIFT)
+                        && !down(VK_CONTROL)
+                        && matches!(vk as u16, VK_UP | VK_DOWN | VK_RETURN)
+                        && (editor || super::ring::takes_navigation());
                     let edit_shortcut = down(VK_CONTROL) && matches!(vk, 0x43 | 0x58 | 0x56 | 0x5a);
                     if !down(VK_LWIN)
                         && !down(VK_RWIN)

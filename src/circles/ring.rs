@@ -97,6 +97,8 @@ struct Ring {
     menu_open: bool,
     tracking: bool,
     press: Option<Press>,
+    /// The user clicked this ring or its circle: typing belongs to it.
+    engaged: bool,
 }
 
 thread_local! {
@@ -195,10 +197,9 @@ fn should_export(ctrl: bool, outside_ring: bool, over_other_app: bool) -> bool {
     ctrl || (outside_ring && over_other_app)
 }
 
-/// Whether the window at `at` is another process's, not counting the Desktop itself.
-fn over_other_app(at: POINT) -> bool {
+/// Whether `window` belongs to another process, not counting the Desktop itself.
+fn is_other_app(window: HWND) -> bool {
     unsafe {
-        let window = GetAncestor(WindowFromPoint(at), GA_ROOT);
         if window.is_null() {
             return false;
         }
@@ -209,6 +210,29 @@ fn over_other_app(at: POINT) -> bool {
         let class = String::from_utf16_lossy(&class[..len]);
         process != windows_sys::Win32::System::Threading::GetCurrentProcessId() && class != "Progman" && class != "WorkerW"
     }
+}
+
+fn over_other_app(at: POINT) -> bool {
+    is_other_app(unsafe { GetAncestor(WindowFromPoint(at), GA_ROOT) })
+}
+
+/// Hovering must not steal what is being typed into another application.
+fn typing_allowed(engaged: bool, other_app_in_front: bool) -> bool {
+    engaged || !other_app_in_front
+}
+
+/// The circle of the open ring was clicked.
+pub fn engage(anchor: HWND) {
+    with(|r| {
+        if r.anchor == anchor {
+            r.engaged = true;
+        }
+    });
+}
+
+/// Up/Down/Enter are taken only once the user has clicked or started a search.
+pub(super) fn takes_navigation() -> bool {
+    with(|r| r.engaged || !r.query.is_empty()).unwrap_or(false)
 }
 
 fn reset_item_pointer() {
@@ -377,6 +401,7 @@ pub fn open(anchor: HWND, target: Target) {
         menu_open: false,
         tracking: false,
         press: None,
+        engaged: false,
     };
     let to_load = load_page(&mut ring);
     let slots = ring.refs.len();
@@ -663,8 +688,10 @@ pub(super) fn search_window() -> Option<HWND> {
     }
     let hover_editor = super::launcher::hover_editor();
     let over_editor = hover_editor && super::launcher::contains_editor(point);
+    let other_in_front = is_other_app(unsafe { GetForegroundWindow() });
     with(|r| {
-        (!closing(r)
+        (typing_allowed(r.engaged || hover_editor, other_in_front)
+            && !closing(r)
             && !super::rename::is_active()
             && r.press.is_none()
             && circle_win::pressed_window().is_none()
@@ -1172,6 +1199,7 @@ fn on_left_down(lparam: LPARAM) {
     );
     super::rename::commit_active();
     reset_item_pointer();
+    with(|r| r.engaged = true);
     let (x, y) = (win::x_lparam(lparam), win::y_lparam(lparam));
     let capture = with(|r| {
         if closing(r) {
@@ -1667,6 +1695,13 @@ unsafe extern "system" fn ring_proc(hwnd: HWND, msg: u32, wparam: WPARAM, lparam
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn hover_typing_leaves_another_apps_keyboard_alone() {
+        assert!(!typing_allowed(false, true));
+        assert!(typing_allowed(true, true), "a click claims the keyboard");
+        assert!(typing_allowed(false, false), "the Desktop is in front");
+    }
 
     #[test]
     fn plain_drag_exports_only_off_the_ring_over_another_app() {
