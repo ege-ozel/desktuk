@@ -2151,3 +2151,19 @@ own window, the drag owner, on mouse-leave.
 - [x] fmt, release Clippy, release tests (80 passed, 3 ignored); guide/tips updated.
 - [ ] Owner verifies a real drag to WhatsApp (not run: installed app was running,
       and it needs physical input).
+
+### D78: Fresh icons, drag image, drag from lists
+
+- [x] Re-extract ring icons on item updates (a replaced icon can keep its index,
+      as with IconChanger) and refresh all on an association reset.
+- [x] Move the ring off-screen while exporting and close it afterwards.
+- [x] Drag image: Explorer's cached thumbnail, else the icon (no thumbnail
+      generation, so no codec is loaded). File rows in panel/search lists drag out.
+- [x] fmt, release Clippy, release tests (82 passed, 3 ignored); exe 598 KB.
+- [ ] Owner verifies physically: drag image, list click/double-click/drag, Esc,
+      and an IconChanger folder/shortcut icon change with the circle open.
+
+Release blockers still open: installer not rebuilt (Inno Setup not found on this
+machine now) and unsigned (SmartScreen warning); no clean install/upgrade/uninstall
+run for this build; version still 0.1.0; no first-run welcome; no crash log
+(`panic = "abort"`); memory of this build not measured (installed D74: 16 MB private).
