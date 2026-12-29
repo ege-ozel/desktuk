@@ -29,6 +29,7 @@ pub const WM_APP_SHELL_CHANGE: u32 = WM_APP + 3;
 pub const WM_APP_RING_LOADED: u32 = WM_APP + 4;
 pub const WM_APP_TRAY: u32 = WM_APP + 5;
 pub const WM_APP_SHOW: u32 = WM_APP + 6;
+const WM_APP_SETUP: u32 = WM_APP + 7;
 
 const TIMER_RECREATE: usize = 1;
 const TIMER_EXIT: usize = 2;
@@ -330,6 +331,11 @@ pub fn run() -> i32 {
         a.save_config();
     }
 
+    // First run: offer starter circles once the message loop is running.
+    if first_run && ui == Ui::Circles && !a.args.no_save && !a.args.allow_multiple {
+        unsafe { PostMessageW(controller, WM_APP_SETUP, 0, 0) };
+    }
+
     // Foreground changes drive the "Show desktop" handling of the window host.
     let hook = unsafe {
         SetWinEventHook(
@@ -598,6 +604,10 @@ unsafe extern "system" fn controller_proc(hwnd: HWND, msg: u32, wparam: WPARAM, 
         }
         WM_HOTKEY if wparam == crate::hotkey::ID as usize => {
             circles::launcher::open_centered();
+            0
+        }
+        WM_APP_SETUP => {
+            circles::offer_setup(false);
             0
         }
         WM_APP_SHOW => {

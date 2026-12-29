@@ -2185,3 +2185,16 @@ Source: `../reviews/2026-12-29-ux-market.md`.
 
 Not done from the research: single-click in lists (a double-click would open twice),
 centred search results in the ring, a hover-delay setting, a changeable shortcut.
+
+
+### D80: First-run starter circles and layout backups (owner: "add first-run setup and backup")
+
+- [x] Preview of Apps / Documents / Images / Folders circles; nothing is created without
+      "Yes". First run, and from the circle/dock menu for unassigned items.
+- [x] Last 5 circle layouts in %APPDATA%\DeskTuk\backups, taken at start and before delete
+      circle/group, sort, starter setup and restore; menu restores, first entry is undo.
+- [x] Guide, fmt, release Clippy, tests, release build.
+- [ ] Owner verifies physically (not run): first run on a clean profile, the menu entry,
+      restore after deleting a circle.
+
+Not included: automatic extension rules (direction C's second half).

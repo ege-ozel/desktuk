@@ -25,6 +25,7 @@ pub mod model;
 pub mod rename;
 pub mod ring;
 mod search_input;
+mod setup;
 pub mod suggest;
 pub mod surface;
 pub mod view;
@@ -69,6 +70,9 @@ const IDM_GRID_8: usize = 26;
 const IDM_ALIGN: usize = 27;
 const IDM_COLOR: usize = 40;
 const IDM_COLOR_FIRST: usize = 41;
+const IDM_SETUP: usize = 50;
+const IDM_BACKUPS: usize = 51;
+const IDM_RESTORE_FIRST: usize = 52;
 
 /// A download or copy can fire several folder events in a row; re-list once they settle.
 const DESKTOP_DEBOUNCE_MS: u32 = 250;
@@ -111,6 +115,9 @@ pub fn start() {
     circle_win::register_class();
     ring::register_class();
     rename::register_class();
+    if app().board.try_borrow().is_ok_and(|b| !b.circles.is_empty()) {
+        crate::backup::keep();
+    }
     rebuild();
     let circles = app().board.try_borrow().map(|b| b.circles.len()).unwrap_or(0);
     dlog!("METRIC circles_started circles={circles} desktop_entries={n_entries} ms={:.1}", diag::since_start_ms() - t);
@@ -416,6 +423,7 @@ pub fn sort_target(target: Target, command: usize) {
         IDM_SORT_ADDED => model::SortOrder::Added,
         _ => return,
     };
+    crate::backup::keep();
     let changed = app().board.try_borrow_mut().map(|mut b| b.sort_items(place, order)).unwrap_or(false);
     if changed {
         app().save_config();
@@ -501,6 +509,14 @@ fn popup_coloured(entries: &[(usize, &str)], at: POINT, current_color: u8) -> us
                         DestroyMenu(submenu);
                     }
                 }
+            } else if id == IDM_BACKUPS {
+                let submenu = CreatePopupMenu();
+                if !submenu.is_null() {
+                    append_backup_items(submenu);
+                    if AppendMenuW(m, MF_POPUP, submenu as usize, win::wide(label).as_ptr()) == 0 {
+                        DestroyMenu(submenu);
+                    }
+                }
             } else if id == IDM_COLOR {
                 let submenu = CreatePopupMenu();
                 if !submenu.is_null() {
@@ -533,6 +549,25 @@ fn popup_coloured(entries: &[(usize, &str)], at: POINT, current_color: u8) -> us
             }
         }
         track_contents(m, at)
+    }
+}
+
+/// Ids follow the order of `backup::list`; the newest one is the undo.
+unsafe fn append_backup_items(menu: HMENU) {
+    let saved = crate::backup::list();
+    if saved.is_empty() {
+        AppendMenuW(menu, MF_STRING | MF_GRAYED, 0, win::wide(crate::i18n::text("Bo\u{15f}")).as_ptr());
+    }
+    for (index, s) in saved.iter().enumerate() {
+        let circles = s.board.circles.len();
+        let items: usize = (0..circles).map(|ci| view::circle_count(&s.board, ci)).sum();
+        let detail = if crate::i18n::english() {
+            format!("{circles} circle(s), {items} item(s)")
+        } else {
+            format!("{circles} çember, {items} öğe")
+        };
+        let undo = if index == 0 { crate::i18n::choose("Geri al: ", "Undo: ") } else { "" };
+        AppendMenuW(menu, MF_STRING, IDM_RESTORE_FIRST + index, win::wide(format!("{undo}{} ({detail})", s.when)).as_ptr());
     }
 }
 
@@ -615,6 +650,8 @@ pub fn circle_menu(which: Which, at: POINT) {
 fn global_entries() -> Vec<(usize, &'static str)> {
     vec![
         (0, ""),
+        (IDM_SETUP, crate::i18n::choose("Masaüstünü çemberlere ayır...", "Sort desktop into circles...")),
+        (IDM_BACKUPS, crate::i18n::choose("Düzen yedekleri", "Layout backups")),
         (IDM_GRID, "&Izgara"),
         (crate::settings::MENU_ID, crate::settings::label()),
         (crate::settings::HELP_ID, crate::settings::help_label()),
@@ -688,6 +725,10 @@ fn circle_command(which: Which, command: usize) {
             app().save_config();
         }
         (IDM_ALIGN, _) => align::now(),
+        (IDM_SETUP, _) => offer_setup(true),
+        (command, _) if (IDM_RESTORE_FIRST..IDM_RESTORE_FIRST + crate::backup::KEPT).contains(&command) => {
+            restore(command - IDM_RESTORE_FIRST)
+        }
         (command, Which::User(ci)) if (IDM_COLOR_FIRST..IDM_COLOR_FIRST + crate::theme::CIRCLE_COLORS.len()).contains(&command) => {
             if let Ok(mut b) = app().board.try_borrow_mut() {
                 if let Some(c) = b.circles.get_mut(ci) {
@@ -701,6 +742,87 @@ fn circle_command(which: Which, command: usize) {
         (crate::desktop_view::MENU_ID, _) => crate::desktop_view::toggle_from_menu(),
         _ => {}
     }
+}
+
+/// Replaces the circles with a kept layout; the present one is kept first, so it can return.
+fn restore(index: usize) {
+    let Some(saved) = crate::backup::list().into_iter().nth(index) else { return };
+    crate::backup::keep();
+    {
+        let Ok(mut b) = app().board.try_borrow_mut() else { return };
+        b.circles = saved.board.circles;
+        b.added_order = saved.board.added_order;
+    }
+    layout_replaced();
+}
+
+fn layout_replaced() {
+    if let Some(st) = state() {
+        if let Ok(mut d) = st.dismissed.try_borrow_mut() {
+            d.clear(); // circle indices changed
+        }
+    }
+    app().save_config();
+    rebuild();
+}
+
+/// Previews starter circles for the unsorted Desktop entries and creates them on "Yes".
+/// `asked` is false on first run, where having nothing to sort stays silent.
+pub fn offer_setup(asked: bool) {
+    thread_local! { static OPEN: Cell<bool> = const { Cell::new(false) }; }
+    if state().is_none() || OPEN.get() {
+        return;
+    }
+    let english = crate::i18n::english();
+    let proposals = setup::propose(&recent_paths(), english, |p| p.is_dir());
+    if proposals.is_empty() && !asked {
+        return;
+    }
+    let (text, flags) = if proposals.is_empty() {
+        let none = crate::i18n::choose("Masaüstünde ayrılacak yeni öğe yok.", "There is nothing new on the desktop to sort.");
+        (none.to_string(), MB_OK | MB_ICONINFORMATION)
+    } else {
+        (setup::preview(&proposals, english), MB_YESNO | MB_ICONQUESTION)
+    };
+    ring::close_now();
+    OPEN.set(true);
+    let answer = unsafe {
+        MessageBoxW(std::ptr::null_mut(), win::wide(&text).as_ptr(), win::wide("DeskTuk").as_ptr(), flags | MB_SETFOREGROUND | MB_TOPMOST)
+    };
+    OPEN.set(false);
+    if answer == IDYES {
+        create_starters(&proposals);
+    }
+}
+
+fn create_starters(proposals: &[setup::Proposal]) {
+    crate::backup::keep();
+    let anchor_window = window_of(Which::Recent);
+    let dpi = anchor_window.map(|h| unsafe { GetDpiForWindow(h) }).unwrap_or(96).max(96);
+    let d = geom::metrics(dpi).circle_d;
+    let anchor = anchor_window.map(win::window_rect).map(|r| (r.left, r.top)).unwrap_or_else(default_recent_pos);
+    {
+        let Ok(mut b) = app().board.try_borrow_mut() else { return };
+        let taken: Vec<_> = b.circles.iter().map(|c| c.pos).collect();
+        let mut places = setup::free_places(anchor, d, win::scale(24, dpi), &taken, proposals.len()).into_iter();
+        for p in proposals {
+            let ci = match b.find_circle(p.name) {
+                Some(ci) => ci,
+                None => {
+                    let pos = circle_win::clamp_to_work(places.next().unwrap_or(anchor), d);
+                    let ci = b.add_circle(p.name, pos);
+                    b.circles[ci].color = (ci % crate::theme::CIRCLE_COLORS.len()) as u8;
+                    ci
+                }
+            };
+            for path in &p.paths {
+                if !b.is_assigned(path) {
+                    b.assign(path, Place::Circle(ci));
+                }
+            }
+        }
+    }
+    layout_replaced();
 }
 
 /// Adds "New circle" to the left of `from` and starts renaming it.
@@ -776,6 +898,7 @@ fn delete_circle(ci: usize) {
     if !ok {
         return;
     }
+    crate::backup::keep();
     if let Ok(mut b) = app().board.try_borrow_mut() {
         b.remove_circle(ci);
     }
@@ -789,6 +912,7 @@ fn delete_circle(ci: usize) {
 }
 
 pub fn delete_group(ci: usize, gi: usize) {
+    crate::backup::keep();
     if let Ok(mut b) = app().board.try_borrow_mut() {
         b.remove_group(ci, gi);
     }

@@ -81,6 +81,8 @@ Grid selection keeps the current layout in place; it snaps subsequent drag relea
 
 ## Find it without the hunt
 
+**First run:** DeskTuk previews starter circles for your desktop; layout backups can undo.
+
 **Anywhere:** press Ctrl+Alt+D to search every file. **On a circle:** open it and
 start typing, even one letter (click the ring first while another app is in front). A native text
 field appears. **The first result is highlighted**, including before you type.
