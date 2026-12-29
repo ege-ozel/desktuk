@@ -17,6 +17,7 @@ use windows_sys::Win32::UI::Input::KeyboardAndMouse::{VK_ESCAPE, VK_LBUTTON, VK_
 use windows_sys::Win32::UI::Shell::{DragAcceptFiles, DragFinish, DragQueryFileW, HDROP};
 use windows_sys::Win32::UI::WindowsAndMessaging::*;
 
+use super::look;
 use super::surface::Surface;
 use super::view::{self, Target};
 use super::{draw, geom, ring};
@@ -134,22 +135,22 @@ pub fn render(hwnd: HWND, which: Which) {
     let dpi = unsafe { GetDpiForWindow(hwnd) }.max(96);
     let m = geom::metrics(dpi);
     let recent_count = if which == Which::Recent { super::recent_paths().len() } else { 0 };
-    let (name, count, pos, color) = {
+    let (name, count, pos, color, art) = {
         let Ok(b) = app().board.try_borrow() else { return };
         match which {
             Which::Recent => {
-                (crate::i18n::text("Recent").to_string(), recent_count, b.recent_pos.unwrap_or_else(super::default_recent_pos), 0)
+                let pos = b.recent_pos.unwrap_or_else(super::default_recent_pos);
+                (crate::i18n::text("Recent").to_string(), recent_count, pos, 0, look::Art::None)
             }
             Which::User(ci) => match b.circles.get(ci) {
-                Some(c) => (c.name.clone(), view::circle_count(&b, ci), c.pos, c.color),
+                // Loading icons does not pump messages, so the borrow may span it.
+                Some(c) => (c.name.clone(), view::circle_count(&b, ci), c.pos, c.color, look::art(&b, ci, m.circle_d)),
                 None => return,
             },
         }
     };
     let Some(mut s) = Surface::new(m.circle_d, m.circle_d) else { return };
-    draw::circle(&mut s, dpi, &name, count, crate::dock::locked(), crate::theme::circle_color(color));
-    let d = m.circle_d as usize;
-    geom::mask_disc(s.pixels(), d, d, m.circle_d as f32 / 2.0);
+    draw::circle(&mut s, dpi, &name, count, crate::dock::locked(), crate::theme::circle_color(color), &art);
     let (x, y) = clamp_to_work(pos, m.circle_d);
     s.present(hwnd, POINT { x, y });
     unsafe { ShowWindow(hwnd, SW_SHOWNOACTIVATE) };

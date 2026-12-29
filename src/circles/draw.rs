@@ -13,6 +13,7 @@ use windows_sys::Win32::Graphics::Gdi::{
 use windows_sys::Win32::UI::WindowsAndMessaging::{DrawIconEx, LoadIconW, DI_NORMAL, HICON, IDI_APPLICATION};
 
 use super::geom::{self, Metrics};
+use super::look;
 use super::surface::Surface;
 use crate::win;
 
@@ -112,65 +113,149 @@ fn square(cx: i32, cy: i32, side: i32) -> RECT {
     win::rect(cx - side / 2, cy - side / 2, cx - side / 2 + side, cy - side / 2 + side)
 }
 
-/// A closed circle: accent rim, name (up to two lines) and the item count.
-pub fn circle(s: &mut Surface, dpi: u32, name: &str, count: usize, locked: bool, accent: u32) {
+/// Anti-aliased ring of `width` at `radius`, limited to the clockwise sweep `from..to`
+/// in degrees (0 is three o'clock). `color` picks the colour per pixel.
+fn ring_arc(s: &mut Surface, radius: f32, width: f32, sweep: (f32, f32), color: impl Fn(i32, i32) -> (u32, u32)) {
+    let (w, h) = (s.w, s.h);
+    let (cx, cy) = (w as f32 / 2.0, h as f32 / 2.0);
+    let pixels = s.pixels();
+    for y in 0..h {
+        for x in 0..w {
+            let (dx, dy) = (x as f32 + 0.5 - cx, y as f32 + 0.5 - cy);
+            let cover = (width / 2.0 + 0.5 - ((dx * dx + dy * dy).sqrt() - radius).abs()).clamp(0.0, 1.0);
+            if cover <= 0.0 {
+                continue;
+            }
+            let degrees = dy.atan2(dx).to_degrees().rem_euclid(360.0);
+            if degrees < sweep.0 || degrees > sweep.1 {
+                continue;
+            }
+            let (rgb, alpha) = color(x, y);
+            let index = (y * w + x) as usize;
+            pixels[index] = blend(pixels[index], rgb, (cover * alpha as f32) as u32);
+        }
+    }
+}
+
+/// `rgb` (0x00RRGGBB) over `previous` at `a / 255`.
+fn blend(previous: u32, rgb: u32, a: u32) -> u32 {
+    let channel = |shift: u32| ((((rgb >> shift) & 255) * a + ((previous >> shift) & 255) * (255 - a) + 127) / 255) << shift;
+    (previous & 0xff00_0000) | channel(16) | channel(8) | channel(0)
+}
+
+/// COLORREF (0x00BBGGRR) to DIB order.
+fn dib(color: u32) -> u32 {
+    ((color & 0xff) << 16) | (color & 0xff00) | ((color >> 16) & 0xff)
+}
+
+/// A closed circle: a softly lit disc with its shadow, and on it the name and count,
+/// the first items' icons, or the chosen picture. This also masks the surface.
+pub fn circle(s: &mut Surface, dpi: u32, name: &str, count: usize, locked: bool, accent: u32, art: &look::Art) {
     let dc = s.dc();
     let d = s.w;
     let sc = |v| win::scale(v, dpi);
-    fill_rect(dc, &win::rect(0, 0, d, d), accent);
-    let rim = sc(3).max(2);
+    let margin = sc(4);
+    let radius = (d / 2 - margin) as f32;
+    // Vertical gradient body.
+    let (top, bottom) = (0x2c_4156u32, 0x14_202au32);
+    let row_color = |y: i32| blend(top, bottom, (y.clamp(0, d - 1) * 255 / (d - 1).max(1)) as u32);
+    for (index, p) in s.pixels().iter_mut().enumerate() {
+        *p = row_color(index as i32 / d);
+    }
+    ring_arc(s, radius - 0.5, 1.0, (0.0, 360.0), |_, _| (0xff_ffff, 34));
+    let rim = dib(accent);
+    let thick = sc(3).max(2) as f32;
     if locked {
         // Static diagonal teal/accent rim: drawn only when the circle changes.
-        let pixels = s.pixels();
-        for y in 0..d {
-            for x in 0..d {
-                let t = (x + y) as u32 * 255 / (2 * (d - 1)) as u32;
-                let a = crate::theme::MINT;
-                let b = accent;
-                let channel = |shift: u32| (((a >> shift) & 255) * (255 - t) + ((b >> shift) & 255) * t + 127) / 255;
-                pixels[(y * d + x) as usize] = 0xff00_0000 | channel(0) << 16 | channel(8) << 8 | channel(16);
-            }
-        }
+        let mint = dib(crate::theme::MINT);
+        ring_arc(s, radius - thick / 2.0, thick, (0.0, 360.0), |x, y| (blend(mint, rim, ((x + y) * 255 / (2 * (d - 1))) as u32), 255));
+    } else if matches!(art, look::Art::None) {
+        ring_arc(s, radius - sc(6) as f32, thick + 1.0, (195.0, 315.0), |_, _| (rim, 255));
+    } else {
+        ring_arc(s, radius - thick / 2.0 - 1.0, sc(2).max(2) as f32, (0.0, 360.0), |_, _| (rim, 255));
     }
-    fill_disc(s, &win::rect(rim, rim, d - rim, d - rim), CIRCLE_BG);
-    if locked {
-        let side = sc(22);
-        if let Some(lock) = crate::dock::lock_surface_tint(side, CIRCLE_BG, true, SUBTEXT) {
-            unsafe {
-                windows_sys::Win32::Graphics::Gdi::BitBlt(
-                    dc,
-                    (d - side) / 2,
-                    d * 56 / 100 - side / 2,
-                    side,
-                    side,
-                    lock.dc(),
-                    0,
-                    0,
-                    windows_sys::Win32::Graphics::Gdi::SRCCOPY,
-                )
-            };
-        }
+    unsafe {
+        windows_sys::Win32::Graphics::Gdi::GdiFlush();
+        SetBkMode(dc, TRANSPARENT as i32);
     }
-    unsafe { SetBkMode(dc, TRANSPARENT as i32) };
     let bold = Font::new(dpi, true, 100);
     let small = Font::new(dpi, false, COUNT_PERCENT);
-    let pad = sc(10);
-    text(
-        dc,
-        name,
-        win::rect(pad, d * 20 / 100, d - pad, d * 46 / 100),
-        TEXT,
-        &bold,
-        DT_CENTER | DT_WORDBREAK | DT_EDITCONTROL | DT_END_ELLIPSIS,
-    );
-    text(
-        dc,
-        &count.to_string(),
-        win::rect(pad, d * 65 / 100, d - pad, d * 86 / 100),
-        SUBTEXT,
-        &small,
-        DT_CENTER | DT_SINGLELINE | DT_VCENTER,
-    );
+    let pad = sc(14);
+    let draw_icon = |icon: HICON, x: i32, y: i32, px: i32| unsafe {
+        DrawIconEx(dc, x, y, icon, px, px, 0, std::ptr::null_mut(), DI_NORMAL);
+    };
+    let caption = |top: i32| {
+        text(
+            dc,
+            name,
+            win::rect(pad, d * top / 100, d - pad, d * (top + 18) / 100),
+            TEXT,
+            &bold,
+            DT_CENTER | DT_SINGLELINE | DT_VCENTER | DT_END_ELLIPSIS,
+        )
+    };
+    match art {
+        look::Art::None => {
+            text(
+                dc,
+                name,
+                win::rect(pad, d * 24 / 100, d - pad, d * 52 / 100),
+                TEXT,
+                &bold,
+                DT_CENTER | DT_WORDBREAK | DT_EDITCONTROL | DT_END_ELLIPSIS,
+            );
+            if locked {
+                let side = sc(22);
+                let y = d * 57 / 100 - side / 2;
+                let behind = dib(row_color(y + side / 2));
+                if let Some(lock) = crate::dock::lock_surface_tint(side, behind, true, SUBTEXT) {
+                    unsafe {
+                        windows_sys::Win32::Graphics::Gdi::BitBlt(
+                            dc,
+                            (d - side) / 2,
+                            y,
+                            side,
+                            side,
+                            lock.dc(),
+                            0,
+                            0,
+                            windows_sys::Win32::Graphics::Gdi::SRCCOPY,
+                        )
+                    };
+                }
+            }
+            let count_rect = win::rect(pad, d * 67 / 100, d - pad, d * 85 / 100);
+            text(dc, &count.to_string(), count_rect, SUBTEXT, &small, DT_CENTER | DT_SINGLELINE | DT_VCENTER);
+        }
+        look::Art::File(icon) => {
+            let px = d * look::ICON_PERCENT / 100;
+            draw_icon(*icon, (d - px) / 2, d * 40 / 100 - px / 2, px);
+            caption(65);
+        }
+        look::Art::Items(_, icons) => {
+            let px = d * look::CONTENT_PERCENT / 100;
+            let gap = d * 4 / 100;
+            let columns = icons.len().min(2) as i32;
+            let rows = (icons.len() as i32 + 1) / 2;
+            let left = (d - columns * px - (columns - 1) * gap) / 2;
+            let top = d * 40 / 100 - (rows * px + (rows - 1) * gap) / 2;
+            for (i, icon) in icons.iter().enumerate() {
+                draw_icon(*icon, left + (i as i32 % 2) * (px + gap), top + (i as i32 / 2) * (px + gap), px);
+            }
+            caption(67);
+        }
+    }
+    // Cut to the disc, then let a soft shadow show in the margin around it.
+    geom::mask_disc(s.pixels(), d as usize, d as usize, radius);
+    let (centre, drop) = (d as f32 / 2.0, sc(2) as f32);
+    for (index, p) in s.pixels().iter_mut().enumerate() {
+        let (x, y) = ((index as i32 % d) as f32 + 0.5, (index as i32 / d) as f32 + 0.5);
+        let distance = ((x - centre).powi(2) + (y - centre - drop).powi(2)).sqrt();
+        let fade = 1.0 - ((distance - radius + 2.0) / (margin as f32)).clamp(0.0, 1.0);
+        let shadow = (110.0 * fade * fade) as u32;
+        let alpha = *p >> 24;
+        *p = (*p & 0x00ff_ffff) | ((alpha + shadow * (255 - alpha) / 255) << 24);
+    }
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -337,7 +422,7 @@ mod tests {
         for dpi in [96, 120, 144, 192] {
             let d = geom::metrics(dpi).circle_d;
             let mut surface = Surface::new(d, d).expect("native test DIB");
-            circle(&mut surface, dpi, "APPS", 4, false, ACCENT);
+            circle(&mut surface, dpi, "APPS", 4, false, ACCENT, &look::Art::None);
             let to_bgra = |c: u32| ((c & 0xff) << 16) | (c & 0xff00) | ((c >> 16) & 0xff);
             let accent = to_bgra(ACCENT);
             let background = to_bgra(CIRCLE_BG);
@@ -364,8 +449,8 @@ mod tests {
             let m = geom::metrics(dpi);
             let mut normal = Surface::new(m.circle_d, m.circle_d).unwrap();
             let mut locked = Surface::new(m.circle_d, m.circle_d).unwrap();
-            circle(&mut normal, dpi, "Music", 4, false, ACCENT);
-            circle(&mut locked, dpi, "Music", 4, true, ACCENT);
+            circle(&mut normal, dpi, "Music", 4, false, ACCENT, &look::Art::None);
+            circle(&mut locked, dpi, "Music", 4, true, ACCENT, &look::Art::None);
             assert_ne!(normal.pixels(), locked.pixels());
             let side = m.ring_r * 2;
             let mut a = Surface::new(side, side).unwrap();
@@ -400,11 +485,11 @@ mod tests {
         let m = geom::metrics(dpi);
         let d = m.circle_d;
         let mut s = Surface::new(d, d).unwrap();
-        circle(&mut s, dpi, "Kitaplar ve Dergiler", 128, false, ACCENT);
+        circle(&mut s, dpi, "Kitaplar ve Dergiler", 128, false, ACCENT, &look::Art::None);
         geom::mask_disc(s.pixels(), d as usize, d as usize, d as f32 / 2.0);
         save_bmp(&std::env::temp_dir().join("desktuk-preview-circle.bmp"), s.pixels(), d as usize, d as usize);
 
-        circle(&mut s, dpi, "Music", 128, true, ACCENT);
+        circle(&mut s, dpi, "Music", 128, true, ACCENT, &look::Art::None);
         geom::mask_disc(s.pixels(), d as usize, d as usize, d as f32 / 2.0);
         save_bmp(&std::env::temp_dir().join("desktuk-preview-locked.bmp"), s.pixels(), d as usize, d as usize);
 

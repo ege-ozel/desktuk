@@ -57,9 +57,7 @@ fn docs_native_export() {
     composite(&mut canvas, w, h, &mut ring, 180 + pad, 120 + pad);
     let mut circle = Surface::new(m.circle_d, m.circle_d).expect("circle surface");
     for (x, y, label, count) in [(36, 120, "Recent", 12), (60, 1210, "Apps", 5)] {
-        draw::circle(&mut circle, dpi, label, count, false, draw::ACCENT);
-        let d = circle.w as usize;
-        geom::mask_disc(circle.pixels(), d, d, d as f32 / 2.0);
+        draw::circle(&mut circle, dpi, label, count, false, draw::ACCENT, &crate::circles::look::Art::None);
         composite(&mut canvas, w, h, &mut circle, x + pad, y + pad);
     }
     let entries = vec![

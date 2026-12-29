@@ -24,6 +24,10 @@ pub struct Circle {
     pub pos: (i32, i32),
     /// Index into `theme::CIRCLE_COLORS`.
     pub color: u8,
+    /// One of `look::{DEPTH, CONTENT, ICON}`.
+    pub style: u8,
+    /// File name in the icon folder, for `look::ICON`.
+    pub icon: String,
     pub items: Vec<PathBuf>,
     pub groups: Vec<Group>,
 }
@@ -141,7 +145,7 @@ impl Board {
     /// Appends a circle and returns its index. The name is cleaned and made unique.
     pub fn add_circle(&mut self, name: &str, pos: (i32, i32)) -> usize {
         let name = self.unique_circle_name(name, None);
-        self.circles.push(Circle { name, pos, color: 0, items: Vec::new(), groups: Vec::new() });
+        self.circles.push(Circle { name, pos, color: 0, style: 0, icon: String::new(), items: Vec::new(), groups: Vec::new() });
         self.circles.len() - 1
     }
 
@@ -358,8 +362,22 @@ impl Board {
                 let y = f.next().and_then(|v| v.trim().parse().ok()).unwrap_or(0);
                 match self.find_circle(&name) {
                     Some(ci) => self.circles[ci].pos = (x, y),
-                    None => self.circles.push(Circle { name, pos: (x, y), color: 0, items: Vec::new(), groups: Vec::new() }),
+                    None => self.circles.push(Circle {
+                        name,
+                        pos: (x, y),
+                        color: 0,
+                        style: 0,
+                        icon: String::new(),
+                        items: Vec::new(),
+                        groups: Vec::new(),
+                    }),
                 }
+            }
+            "style" => {
+                let mut f = value.splitn(3, '|');
+                let ci = self.circle_or_create(f.next().unwrap_or(""));
+                self.circles[ci].style = f.next().and_then(|n| n.trim().parse().ok()).unwrap_or(0);
+                self.circles[ci].icon = f.next().unwrap_or("").trim().to_string();
             }
             "color" => {
                 let Some((c, n)) = value.rsplit_once('|') else { return true };
@@ -415,7 +433,15 @@ impl Board {
         match self.find_circle(&name) {
             Some(ci) => ci,
             None => {
-                self.circles.push(Circle { name, pos: (0, 0), color: 0, items: Vec::new(), groups: Vec::new() });
+                self.circles.push(Circle {
+                    name,
+                    pos: (0, 0),
+                    color: 0,
+                    style: 0,
+                    icon: String::new(),
+                    items: Vec::new(),
+                    groups: Vec::new(),
+                });
                 self.circles.len() - 1
             }
         }
@@ -458,6 +484,9 @@ impl Board {
             s += &format!("circle={}|{}|{}\n", c.name, c.pos.0, c.pos.1);
             if c.color != 0 {
                 s += &format!("color={}|{}\n", c.name, c.color);
+            }
+            if c.style != 0 {
+                s += &format!("style={}|{}|{}\n", c.name, c.style, c.icon);
             }
             for g in &c.groups {
                 s += &format!("group={}|{}\n", c.name, g.name);
@@ -656,6 +685,16 @@ mod tests {
         for invalid in ["1", "5", "255", "-2", "bad", ""] {
             assert_eq!(parse(&format!("grid={invalid}\n")).grid, 0);
         }
+    }
+
+    #[test]
+    fn looks_round_trip_and_default_to_depth() {
+        let plain = parse("circle=Music|1|2\n");
+        assert_eq!(plain.circles[0].style, 0);
+        assert!(!plain.render().contains("style="));
+        let picked = parse("circle=Music|1|2\nstyle=Music|2|Songs.ico\n");
+        assert_eq!((picked.circles[0].style, picked.circles[0].icon.as_str()), (2, "Songs.ico"));
+        assert_eq!(parse(&picked.render()), picked);
     }
 
     #[test]

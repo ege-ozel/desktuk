@@ -20,6 +20,7 @@ pub mod geom;
 mod grid;
 mod grid_overlay;
 pub(crate) mod launcher;
+pub mod look;
 pub(crate) mod menu_contents;
 pub mod model;
 pub mod rename;
@@ -73,6 +74,13 @@ const IDM_COLOR_FIRST: usize = 41;
 const IDM_SETUP: usize = 50;
 const IDM_BACKUPS: usize = 51;
 const IDM_RESTORE_FIRST: usize = 52;
+const IDM_LOOK: usize = 200;
+const IDM_LOOK_DEPTH: usize = 201;
+const IDM_LOOK_CONTENT: usize = 202;
+const IDM_LOOK_ALL: usize = 203;
+const IDM_LOOK_FOLDER: usize = 204;
+const IDM_ICON_FIRST: usize = 210;
+const ICON_IDS: usize = 40;
 
 /// A download or copy can fire several folder events in a row; re-list once they settle.
 const DESKTOP_DEBOUNCE_MS: u32 = 250;
@@ -532,11 +540,30 @@ pub fn dismiss_suggestion(s: &Suggestion) {
 /// A context menu owned by the hidden controller window (so no circle needs activation).
 /// An id of 0 adds a separator. Returns the chosen id or 0.
 pub fn popup(entries: &[(usize, &str)], at: POINT) -> usize {
-    popup_coloured(entries, at, 0)
+    popup_coloured(entries, at, 0, (0, ""))
+}
+
+/// The look submenu for one circle: the two automatic looks, then the icon folder.
+unsafe fn append_look_items(menu: windows_sys::Win32::UI::WindowsAndMessaging::HMENU, style: u8, icon: &str, files: &[String]) {
+    let check = |on: bool| MF_STRING | if on { MF_CHECKED } else { 0 };
+    let add = |flags, id: usize, label: &str| unsafe {
+        AppendMenuW(menu, flags, id, win::wide(label).as_ptr());
+    };
+    let pick = crate::i18n::choose;
+    add(check(style == look::DEPTH), IDM_LOOK_DEPTH, pick("Derinlik", "Depth"));
+    add(check(style == look::CONTENT), IDM_LOOK_CONTENT, pick("İçerik", "Contents"));
+    add(MF_SEPARATOR, 0, "");
+    for (index, file) in files.iter().take(ICON_IDS).enumerate() {
+        add(check(style == look::ICON && icon == file), IDM_ICON_FIRST + index, &look::icon_label(file));
+    }
+    add(MF_STRING, IDM_LOOK_FOLDER, pick("Simge klasörünü aç", "Open icon folder"));
+    if style != look::ICON {
+        add(MF_STRING, IDM_LOOK_ALL, pick("Bu görünümü tüm çemberlere uygula", "Use this look on every circle"));
+    }
 }
 
 /// `popup` with the colour submenu checking `current_color`.
-fn popup_coloured(entries: &[(usize, &str)], at: POINT, current_color: u8) -> usize {
+fn popup_coloured(entries: &[(usize, &str)], at: POINT, current_color: u8, current_look: (u8, &str)) -> usize {
     menu_contents::reset();
     unsafe {
         let m = CreatePopupMenu();
@@ -582,6 +609,14 @@ fn popup_coloured(entries: &[(usize, &str)], at: POINT, current_color: u8) -> us
                         AppendMenuW(submenu, flags, IDM_COLOR_FIRST + index, win::wide(crate::i18n::choose(tr, en)).as_ptr());
                     }
                     if AppendMenuW(m, MF_POPUP, submenu as usize, win::wide(crate::i18n::choose("Renk", "Colour")).as_ptr()) == 0 {
+                        DestroyMenu(submenu);
+                    }
+                }
+            } else if id == IDM_LOOK {
+                let submenu = CreatePopupMenu();
+                if !submenu.is_null() {
+                    append_look_items(submenu, current_look.0, current_look.1, &look::icon_files());
+                    if AppendMenuW(m, MF_POPUP, submenu as usize, win::wide(crate::i18n::choose("Görünüm", "Look")).as_ptr()) == 0 {
                         DestroyMenu(submenu);
                     }
                 }
@@ -689,11 +724,38 @@ pub fn grid_menu(at: POINT) {
     circle_command(Which::Recent, command);
 }
 
+fn set_look(ci: usize, command: usize) {
+    if command == IDM_LOOK_FOLDER {
+        if let Some(dir) = look::icon_dir() {
+            let _ = std::fs::create_dir_all(&dir);
+            let _ = crate::items::open(&dir, std::ptr::null_mut());
+        }
+        return;
+    }
+    let files = if command >= IDM_ICON_FIRST { look::icon_files() } else { Vec::new() };
+    if let Ok(mut b) = app().board.try_borrow_mut() {
+        let Some(style) = b.circles.get(ci).map(|c| c.style) else { return };
+        match command {
+            IDM_LOOK_ALL => b.circles.iter_mut().for_each(|c| c.style = style),
+            IDM_LOOK_DEPTH => b.circles[ci].style = look::DEPTH,
+            IDM_LOOK_CONTENT => b.circles[ci].style = look::CONTENT,
+            _ => {
+                let Some(file) = files.get(command - IDM_ICON_FIRST) else { return };
+                b.circles[ci].style = look::ICON;
+                b.circles[ci].icon = file.clone();
+            }
+        }
+    }
+    app().save_config();
+    refresh_all();
+}
+
 pub fn circle_menu(which: Which, at: POINT) {
     let mut entries = vec![(IDM_NEW_CIRCLE, "&New circle")];
     if let Which::User(_) = which {
         entries.push((IDM_SORT, "Sırala"));
         entries.push((IDM_COLOR, "Renk"));
+        entries.push((IDM_LOOK, "Görünüm"));
         entries.extend([(IDM_NEW_GROUP, "New &group"), (IDM_RENAME, "&Rename..."), (IDM_DELETE, "&Delete circle")]);
     }
     entries.extend(global_entries());
@@ -701,7 +763,12 @@ pub fn circle_menu(which: Which, at: POINT) {
         Which::User(ci) => app().board.try_borrow().ok().and_then(|b| b.circles.get(ci).map(|c| c.color)).unwrap_or(0),
         Which::Recent => 0,
     };
-    circle_command(which, popup_coloured(&entries, at, color));
+    let current = match which {
+        Which::User(ci) => app().board.try_borrow().ok().and_then(|b| b.circles.get(ci).map(|c| (c.style, c.icon.clone()))),
+        Which::Recent => None,
+    }
+    .unwrap_or_default();
+    circle_command(which, popup_coloured(&entries, at, color, (current.0, &current.1)));
 }
 
 fn global_entries() -> Vec<(usize, &'static str)> {
@@ -795,6 +862,7 @@ fn circle_command(which: Which, command: usize) {
             app().save_config();
             refresh_all();
         }
+        (command, Which::User(ci)) if (IDM_LOOK_DEPTH..IDM_ICON_FIRST + ICON_IDS).contains(&command) => set_look(ci, command),
         (IDM_EXIT, _) => crate::app::quit(),
         (crate::desktop_view::MENU_ID, _) => crate::desktop_view::toggle_from_menu(),
         _ => {}

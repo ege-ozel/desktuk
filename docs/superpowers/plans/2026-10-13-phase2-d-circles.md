@@ -2226,3 +2226,8 @@ Owner: always-in-front gets in the way.
 - [x] Reproduced: after Show Desktop the circle stayed "visible" under the desktop icon view.
 - [x] Over the desktop or taskbar a lowered circle borrows the topmost band; the next app lowers it.
 - [ ] Physical check: taskbar corner click, Win+D, then open an app.
+
+### D84 - three closed-circle looks
+
+- [x] Depth (default), Contents and Icon, chosen per circle from its menu; `style=` in the config.
+- [x] Icons come from `%APPDATA%\DeskTuk\icons`, loaded per paint and destroyed; no dependency.
