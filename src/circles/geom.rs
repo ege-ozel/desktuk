@@ -53,7 +53,7 @@ impl Metrics {
 
 /// Keep native-sized icons and two lines of desktop-font text. Reduce page capacity
 /// when a 20-slot ring would exceed the monitor; do not shrink the icons to fit.
-pub fn desktop_metrics(dpi: u32, icon: i32, max_diameter: i32) -> Metrics {
+pub fn desktop_metrics(dpi: u32, icon: i32, max_diameter: i32, limit: usize) -> Metrics {
     let mut best = metrics(dpi);
     best.icon = icon;
     best.slot = icon + win::scale(36, dpi);
@@ -79,7 +79,10 @@ pub fn desktop_metrics(dpi: u32, icon: i32, max_diameter: i32) -> Metrics {
             let or = radius_for(outer).max(if inner == 0 { min_r } else { ir + separation }).ceil();
             let radius = (or + half_diagonal + pad).ceil() as i32;
             let count = inner + outer;
-            if 2 * radius <= max_diameter && (count > best.per_page() || (count == best.per_page() && radius < best.ring_r)) {
+            if count <= limit
+                && 2 * radius <= max_diameter
+                && (count > best.per_page() || (count == best.per_page() && radius < best.ring_r))
+            {
                 best.inner_slots = inner;
                 best.outer_slots = outer;
                 best.inner_r = ir as i32;
@@ -89,6 +92,16 @@ pub fn desktop_metrics(dpi: u32, icon: i32, max_diameter: i32) -> Metrics {
         }
     }
     best
+}
+
+/// Page size for a circle holding `items`: three fixed sizes so positions stay
+/// familiar, and a few files do not open a mostly empty disc.
+pub fn capacity_for(items: usize) -> usize {
+    match items {
+        0..=8 => 8,
+        9..=14 => 14,
+        _ => PER_PAGE,
+    }
 }
 
 /// Centre of slot `k` relative to the ring centre. Slot 0 is at 12 o'clock on the inner
@@ -282,6 +295,23 @@ mod tests {
                 }
             }
         }
+    }
+
+    #[test]
+    fn ring_shrinks_with_its_content_in_three_steps() {
+        assert_eq!([capacity_for(0), capacity_for(8), capacity_for(9), capacity_for(15)], [8, 8, 14, 20]);
+        let sizes: Vec<Metrics> = [8, 14, 20].into_iter().map(|limit| desktop_metrics(96, 48, 2000, limit)).collect();
+        for (m, limit) in sizes.iter().zip([8, 14, 20]) {
+            assert_eq!(m.per_page(), limit);
+            for a in 0..limit {
+                let (x, y) = slot_center(m, a);
+                for b in a + 1..limit {
+                    let (x2, y2) = slot_center(m, b);
+                    assert!((x - x2).abs() >= m.slot || (y - y2).abs() >= m.slot, "{limit}: slots {a} and {b} overlap");
+                }
+            }
+        }
+        assert!(sizes[0].ring_r < sizes[1].ring_r && sizes[1].ring_r < sizes[2].ring_r);
     }
 
     #[test]

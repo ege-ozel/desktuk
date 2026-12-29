@@ -341,7 +341,13 @@ pub fn open(anchor: HWND, target: Target) {
     } else {
         win::scale(800, dpi)
     };
-    let m = geom::desktop_metrics(dpi, icon, max_diameter);
+    let (refs, suggestions) = super::slots_for(target);
+    // Groups count their files too, so opening one does not page a few at a time.
+    let held = match target {
+        Target::Circle(ci) | Target::Group(ci, _) => app().board.try_borrow().map(|b| view::circle_count(&b, ci)).unwrap_or(0),
+        Target::Recent => 0,
+    };
+    let m = geom::desktop_metrics(dpi, icon, max_diameter, geom::capacity_for(refs.len().max(held)));
     let wr = win::window_rect(anchor);
     let size = 2 * m.ring_r;
     // Centred on the circle, but shifted inwards near a screen edge so every slot stays reachable.
@@ -370,7 +376,6 @@ pub fn open(anchor: HWND, target: Target) {
     }
     crate::host::exclude_from_peek(hwnd);
     unsafe { DragAcceptFiles(hwnd, 1) };
-    let (refs, suggestions) = super::slots_for(target);
     let mut ring = Ring {
         hwnd,
         anchor,
