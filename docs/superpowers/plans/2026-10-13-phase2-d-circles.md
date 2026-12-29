@@ -2137,3 +2137,17 @@ Selecting a circle continues opening its scoped file menu with its own search.
 - [ ] Run required checks, install the combined D75/D76 build preserving config,
   update CONTEXT.md, commit and push.
 - [ ] Owner accepts appearance and physical interaction.
+
+### D77: One-motion drag out to other apps
+
+Owner report (2026-12-29): dragging an image to WhatsApp sticks and will not leave
+DeskTuk. Causes: export needed Ctrl (D63); once it started, the ring still treated
+OLE's capture change as a lost drag (handing back foreground) and could close its
+own window, the drag owner, on mouse-leave.
+
+- [x] Export without Ctrl once the pointer is off the ring over another process's
+      window (not the Desktop); Ctrl still forces it. Reorder/move stay internal.
+- [x] Keep the ring open and capture notifications ignored until OLE returns.
+- [x] fmt, release Clippy, release tests (80 passed, 3 ignored); guide/tips updated.
+- [ ] Owner verifies a real drag to WhatsApp (not run: installed app was running,
+      and it needs physical input).

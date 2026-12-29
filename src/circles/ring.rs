@@ -107,6 +107,7 @@ thread_local! {
     static ITEM_POINTER: Cell<Option<(POINT, bool)>> = const { Cell::new(None) };
     static ITEM_ROUTE: Cell<bool> = const { Cell::new(false) };
     static ITEM_PRESS_ID: Cell<usize> = const { Cell::new(0) };
+    static EXPORTING: Cell<bool> = const { Cell::new(false) };
     static MOUSE_HOOK: Cell<HHOOK> = const { Cell::new(std::ptr::null_mut()) };
 }
 
@@ -183,8 +184,31 @@ pub fn is_open() -> bool {
     with(|_| true).unwrap_or(false)
 }
 
+/// An item is being dragged, either inside DeskTuk or out to another app.
 pub fn item_drag_pending() -> bool {
-    item_pressed_window().is_some()
+    item_pressed_window().is_some() || EXPORTING.get()
+}
+
+/// Internal reorder/move turns into a real file drag once the pointer is off the ring
+/// and over another app. Ctrl forces it, e.g. to copy onto the Desktop.
+fn should_export(ctrl: bool, outside_ring: bool, over_other_app: bool) -> bool {
+    ctrl || (outside_ring && over_other_app)
+}
+
+/// Whether the window at `at` is another process's, not counting the Desktop itself.
+fn over_other_app(at: POINT) -> bool {
+    unsafe {
+        let window = GetAncestor(WindowFromPoint(at), GA_ROOT);
+        if window.is_null() {
+            return false;
+        }
+        let mut process = 0;
+        GetWindowThreadProcessId(window, &mut process);
+        let mut class = [0u16; 16];
+        let len = GetClassNameW(window, class.as_mut_ptr(), class.len() as i32).max(0) as usize;
+        let class = String::from_utf16_lossy(&class[..len]);
+        process != windows_sys::Win32::System::Threading::GetCurrentProcessId() && class != "Progman" && class != "WorkerW"
+    }
 }
 
 fn reset_item_pointer() {
@@ -463,7 +487,7 @@ fn begin_close() {
     if with(|r| r.menu_open).unwrap_or(false) {
         return;
     }
-    if circle_win::pressed_window().is_some() || item_pressed_window().is_some() {
+    if circle_win::pressed_window().is_some() || item_drag_pending() {
         return;
     }
     with(|r| {
@@ -998,27 +1022,7 @@ fn on_mouse_move(wparam: WPARAM, lparam: LPARAM) {
 }
 
 fn move_item(c: POINT) {
-    let export_requested = unsafe { GetAsyncKeyState(VK_CONTROL as i32) } < 0;
-    let requested = with(|r| r.press.as_ref().is_some_and(|p| p.external_requested)).unwrap_or(false);
-    if requested {
-        return;
-    }
-    let export = if export_requested && with(|r| r.press.as_ref().is_some_and(|p| p.active)).unwrap_or(false) {
-        with(|r| {
-            let hwnd = r.hwnd;
-            let p = r.press.as_mut()?;
-            if p.external_requested {
-                return None;
-            }
-            p.external_requested = true;
-            Some((hwnd, p.path.clone()))
-        })
-        .flatten()
-    } else {
-        None
-    };
-    if let Some((hwnd, _path)) = export {
-        unsafe { PostMessageW(hwnd, WM_APP_EXTERNAL_DRAG, 0, 0) };
+    if with(|r| r.press.as_ref().is_some_and(|p| p.external_requested)).unwrap_or(false) {
         return;
     }
     let feedback_changed = with(|r| {
@@ -1044,21 +1048,6 @@ fn move_item(c: POINT) {
         false
     })
     .unwrap_or(false);
-    let export = with(|r| {
-        let hwnd = r.hwnd;
-        let p = r.press.as_mut()?;
-        if p.active && export_requested && !p.external_requested {
-            p.external_requested = true;
-            Some((hwnd, p.path.clone()))
-        } else {
-            None
-        }
-    })
-    .flatten();
-    if let Some((hwnd, _path)) = export {
-        unsafe { PostMessageW(hwnd, WM_APP_EXTERNAL_DRAG, 0, 0) };
-        return;
-    }
     let preview = with(|r| {
         let dpi = r.dpi;
         if let Some(p) = r.press.as_mut() {
@@ -1090,6 +1079,22 @@ fn move_item(c: POINT) {
             super::drag_preview::move_to(at);
         }
     }
+    let ctrl = unsafe { GetAsyncKeyState(VK_CONTROL as i32) } < 0;
+    let other_app = over_other_app(c);
+    let export = with(|r| {
+        let outside = hit_screen(r, c) == RingHit::Outside;
+        let hwnd = r.hwnd;
+        let p = r.press.as_mut()?;
+        (p.active && should_export(ctrl, outside, other_app)).then(|| {
+            p.external_requested = true;
+            hwnd
+        })
+    })
+    .flatten();
+    if let Some(hwnd) = export {
+        unsafe { PostMessageW(hwnd, WM_APP_EXTERNAL_DRAG, 0, 0) };
+        return;
+    }
     // Keep pointer-following ahead of the full ring repaint, and combine the
     // initial drag/target feedback into a single frame rather than drawing twice.
     if feedback_changed || started {
@@ -1110,6 +1115,9 @@ fn start_external_drag(hwnd: HWND) {
     .flatten();
     let Some(path) = source else { return };
 
+    // Set before OLE takes capture: the ring owns the drag, so it must neither close
+    // on mouse-leave nor hand back foreground until the drop or cancel.
+    EXPORTING.set(true);
     reset_item_pointer();
     super::drag_preview::close();
     uninstall_mouse_hook();
@@ -1119,6 +1127,7 @@ fn start_external_drag(hwnd: HWND) {
     }
     // Keep foreground/capture ownership through OLE startup; ending it first caused
     // an unnecessary focus/z-order round trip right at the start of an external drag.
+    EXPORTING.set(false);
     super::drag_capture::end(hwnd);
     if with(|r| r.hwnd == hwnd).unwrap_or(false) {
         install_mouse_hook();
@@ -1554,7 +1563,7 @@ unsafe extern "system" fn ring_proc(hwnd: HWND, msg: u32, wparam: WPARAM, lparam
         }
         WM_CAPTURECHANGED => {
             // Capture taken away mid-drag (e.g. Alt+Tab): forget the drag.
-            if lparam as HWND != hwnd {
+            if lparam as HWND != hwnd && !EXPORTING.get() {
                 with(|r| {
                     let active = r.press.take().is_some_and(|p| p.active);
                     if active {
@@ -1639,5 +1648,26 @@ unsafe extern "system" fn ring_proc(hwnd: HWND, msg: u32, wparam: WPARAM, lparam
             0
         }
         _ => DefWindowProcW(hwnd, msg, wparam, lparam),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn plain_drag_exports_only_off_the_ring_over_another_app() {
+        assert!(should_export(false, true, true));
+        assert!(!should_export(false, false, true), "reorder stays internal");
+        assert!(!should_export(false, true, false), "circle-to-circle over the Desktop stays internal");
+        assert!(should_export(true, false, false), "Ctrl still forces a copy drag");
+    }
+
+    #[test]
+    fn export_counts_as_a_drag_so_the_ring_stays_open() {
+        assert!(!item_drag_pending());
+        EXPORTING.set(true);
+        assert!(item_drag_pending());
+        EXPORTING.set(false);
     }
 }

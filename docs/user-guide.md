@@ -10,7 +10,7 @@
 
 ### 2. Düzenleyin ve taşıyın
 
-Sağ tık menüsünden çember veya grup oluşturun, adlandırın ve düzenleyin. Bir dosyayı başka çembere sürüklemek yalnızca DeskTuk içindeki başvurusunu değiştirir. Dosyaya sağ tıklamak Windows'un kendi menüsünü açar; orada seçtiğiniz dosya işlemleri gerçek dosyaya uygulanır.
+Sağ tık menüsünden çember veya grup oluşturun, adlandırın ve düzenleyin. Bir dosyayı başka çembere sürüklemek yalnızca DeskTuk içindeki başvurusunu değiştirir. Dosyaya sağ tıklamak Windows'un kendi menüsünü açar; orada seçtiğiniz dosya işlemleri gerçek dosyaya uygulanır. Dosyayı başka bir uygulamaya (ör. WhatsApp) göndermek için doğrudan üzerine sürükleyip bırakın; kopya gider, kaynak yerinde kalır. Masaüstüne kopyalamak için sürüklerken Ctrl basılı tutun.
 
 ### 3. Çemberde arayın
 
@@ -64,7 +64,7 @@ Hover over a circle to reveal its contents. Click a file icon to open it. Circle
 
 ### 2. Organize and move
 
-Use the context menu to create and manage circles or groups. Dragging a file to another circle changes its DeskTuk reference. Right-click a file for its Windows shell menu; file actions chosen there apply to the actual file.
+Use the context menu to create and manage circles or groups. Dragging a file to another circle changes its DeskTuk reference. Right-click a file for its Windows shell menu; file actions chosen there apply to the actual file. To send a file to another app (such as WhatsApp), just drag it over that app and drop; a copy is sent and the source stays put. Hold Ctrl while dragging to copy onto the Desktop.
 
 ### 3. Search a circle
 

@@ -20,6 +20,7 @@ Keep this guide under 100 lines. Live Git/CI outrank snapshots.
   Circle surfaces use pixel-coverage blending. No new dependencies or idle polling.
 - Release review: ../reviews/2026-10-23-release-readiness.md (D55 candidate, unsigned).
 - D32/D33 harden item capture/drop cancellation, defer refresh while interacting,
+- D77: plain drag over another app exports a copy (Ctrl no longer needed); real drop unverified, not installed.
   and reuse grid guide windows; prior native fixtures pass. See plan evidence.
 - D34 adds left dragging for the collapsed square/expanded DeskTuk heading. The dock
   initially used the taskbar rail; D51 saves any edge with dock_pos/dock_edge.
