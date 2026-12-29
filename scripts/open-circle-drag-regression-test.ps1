@@ -269,7 +269,7 @@ try {
             $expectedX=Snap-Axis $freeX $work.left $work.right
             $expectedY=Snap-Axis $freeY $work.top $work.bottom
         }
-        if ($sourceX -eq $recentX) { $expectedRecentX=$expectedX } else { $expectedMusicX=$expectedX }
+        if ($sourceX -eq $recentX) { $expectedRecentX=$expectedX; $expectedRecentY=$expectedY } else { $expectedMusicX=$expectedX }
         [OpenCircleDragWin]::MiddleMouse($ring,0x207,$cx,$cy)
         $guide=[OpenCircleDragWin]::Find([uint32]$p.Id,'DeskTuk.GridOverlay',[int]::MinValue,0)
         if (($Grid -ne 0) -ne ($guide -ne [IntPtr]::Zero)) { throw 'Grid guide visibility must match the selected grid on press' }
@@ -341,7 +341,7 @@ try {
     if (-not $p.WaitForExit(8000) -or $p.ExitCode -ne 0) { throw 'Fixture did not exit cleanly' }
     $p=Start-Fixture (Join-Path $root 'restart.log')
     $processes+=$p
-    Wait-Check { [OpenCircleDragWin]::Find([uint32]$p.Id,'DeskTuk.Circle',$expectedRecentX,$expectedY) -ne [IntPtr]::Zero -and [OpenCircleDragWin]::Find([uint32]$p.Id,'DeskTuk.Circle',$expectedMusicX,$expectedY) -ne [IntPtr]::Zero -and [OpenCircleDragWin]::Find([uint32]$p.Id,'DeskTuk.Dock',[int]::MinValue,0) -ne [IntPtr]::Zero } 'Moved positions survive restart'
+    Wait-Check { [OpenCircleDragWin]::Find([uint32]$p.Id,'DeskTuk.Circle',$expectedRecentX,$expectedRecentY) -ne [IntPtr]::Zero -and [OpenCircleDragWin]::Find([uint32]$p.Id,'DeskTuk.Circle',$expectedMusicX,$expectedY) -ne [IntPtr]::Zero -and [OpenCircleDragWin]::Find([uint32]$p.Id,'DeskTuk.Dock',[int]::MinValue,0) -ne [IntPtr]::Zero } 'Moved positions survive restart'
     $dock=[OpenCircleDragWin]::Find([uint32]$p.Id,'DeskTuk.Dock',[int]::MinValue,0)
     $r=[OpenCircleDragWin]::Rectangle($dock)
     [OpenCircleDragWin]::Mouse($dock,0x202,($r.right-$r.left-[Math]::Round(18*$dpi/96)),[Math]::Round(20*$dpi/96))

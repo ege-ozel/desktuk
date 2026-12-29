@@ -2201,6 +2201,9 @@ Not included: automatic extension rules (direction C's second half).
 
 ### D81: CI regressions after the hover delay (CI run 52584563442)
 
+- CI follow-up: the open-circle drag test kept one expected Y for both circles; on a small
+  screen the clamped ring saves them at different rows. Recent now has its own.
+
 - [x] A posted hover without a pointer on the disc still opens after the dwell; only a
       pointer that was there and left is ignored. A closing ring revives at once.
 - [x] No OLE export without a physically held button (the drag loop waited forever).
