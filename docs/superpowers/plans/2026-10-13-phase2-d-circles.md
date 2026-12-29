@@ -2220,3 +2220,9 @@ Owner: always-in-front gets in the way.
 - [x] Settings "Circles always on top" (`circles_on_top=1`); the legacy `always_on_top` is ignored.
 - [x] Topmost fixtures opt in; the circles script checks the shortcut toggle.
 - [ ] Physical check: cover, Win+D, summon, switch app, open an item.
+
+### D83 - Show Desktop must not bury a lowered circle
+
+- [x] Reproduced: after Show Desktop the circle stayed "visible" under the desktop icon view.
+- [x] Over the desktop or taskbar a lowered circle borrows the topmost band; the next app lowers it.
+- [ ] Physical check: taskbar corner click, Win+D, then open an app.

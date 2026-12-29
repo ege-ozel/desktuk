@@ -115,7 +115,11 @@ try {
         if ($step) { [void][CirclesRegressionWin]::SendMessage($controller, 0x0312, [IntPtr]2, [IntPtr]::Zero) }
         ([CirclesRegressionWin]::GetWindowLong($h, -20) -band 8) -ne 0
     }
-    if (($layer -join ',') -ne 'False,True,False') { throw "front shortcut did not toggle the circle layer: $layer" }
+    # Over the desktop (or the taskbar) a lowered circle borrows the topmost band (D83).
+    $name = New-Object Text.StringBuilder 64
+    [void][CirclesRegressionWin]::GetClassName([CirclesRegressionWin]::GetForegroundWindow(), $name, 64)
+    $rest = "$name" -in 'Progman', 'WorkerW', 'Shell_TrayWnd'
+    if (($layer -join ',') -ne "$rest,True,$rest") { throw "front shortcut did not toggle the circle layer: $layer" }
     Write-Host 'Circles sit behind and the shortcut toggles the front: True'
 
     [void][CirclesRegressionWin]::PostMessage($h, 0x0200, [IntPtr]::Zero, [IntPtr]0x00140014)

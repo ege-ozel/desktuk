@@ -32,6 +32,8 @@ pub struct WindowHost {
     raised: Cell<bool>,
     always_on_top: Cell<bool>,
     intentionally_hidden: Cell<bool>,
+    /// Set for circles (they are the only surfaces that pick a layer).
+    circle: Cell<bool>,
 }
 
 /// Desktop surfaces should stay painted during Peek (distinct from Show Desktop's z-order).
@@ -64,7 +66,13 @@ impl WindowHost {
         unsafe { SetWindowPos(node, HWND_TOPMOST, 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE | SWP_NOOWNERZORDER) };
     }
 
-    fn raise_normal(node: HWND) {
+    /// Shows the node over the desktop. "Show desktop" lifts the desktop above the whole
+    /// normal band, so a circle has to borrow the topmost band until an app returns.
+    fn raise(&self, node: HWND) {
+        if self.circle.get() {
+            Self::to_topmost(node);
+            return;
+        }
         unsafe {
             SetWindowPos(node, HWND_NOTOPMOST, 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE);
             SetWindowPos(node, HWND_TOP, 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE);
@@ -110,10 +118,9 @@ impl DesktopHost for WindowHost {
         self.raised.set(true);
         unsafe {
             windows_sys::Win32::UI::WindowsAndMessaging::ShowWindow(node, windows_sys::Win32::UI::WindowsAndMessaging::SW_SHOWNOACTIVATE);
-            // Explicit reveal raises within the normal band, never permanently above applications.
-            SetWindowPos(node, HWND_NOTOPMOST, 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE);
-            SetWindowPos(node, HWND_TOP, 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE);
         }
+        // Never permanently above applications: the next app switch lowers it again.
+        self.raise(node);
     }
 
     fn hide(&self, node: HWND) {
@@ -131,13 +138,11 @@ impl DesktopHost for WindowHost {
             return;
         }
         self.foreground_changed(node, foreground);
-        unsafe {
-            SetWindowPos(node, HWND_NOTOPMOST, 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE);
-            if self.raised.get() {
-                SetWindowPos(node, HWND_TOP, 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE);
-            } else {
-                Self::to_bottom(node);
-            }
+        if self.raised.get() {
+            self.raise(node);
+        } else {
+            unsafe { SetWindowPos(node, HWND_NOTOPMOST, 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE) };
+            Self::to_bottom(node);
         }
     }
 
@@ -164,7 +169,7 @@ impl DesktopHost for WindowHost {
             wp.flags = (wp.flags & !SWP_HIDEWINDOW) | SWP_SHOWWINDOW;
         } else if !self.raised.get() && wp.flags & SWP_NOZORDER == 0 {
             wp.hwndInsertAfter = HWND_BOTTOM;
-        } else if wp.flags & SWP_NOZORDER == 0 && wp.hwndInsertAfter == HWND_TOPMOST {
+        } else if !self.circle.get() && wp.flags & SWP_NOZORDER == 0 && wp.hwndInsertAfter == HWND_TOPMOST {
             wp.hwndInsertAfter = HWND_TOP;
         }
     }
@@ -203,7 +208,7 @@ impl DesktopHost for WindowHost {
             }
             if !self.raised.get() {
                 self.raised.set(true);
-                Self::raise_normal(node);
+                self.raise(node);
                 dlog!("host[window] taskbar is foreground -> node raised");
             }
             return;
@@ -219,7 +224,7 @@ impl DesktopHost for WindowHost {
         if shell::is_desktop_window(fg) {
             if !self.raised.get() {
                 self.raised.set(true);
-                Self::raise_normal(node);
+                self.raise(node);
                 dlog!("host[window] desktop is foreground -> node raised");
             }
         } else if self.raised.get() {
@@ -236,6 +241,7 @@ impl DesktopHost for WindowHost {
 
     fn set_always_on_top(&self, node: HWND, enabled: bool) {
         self.always_on_top.set(enabled); // before any message-pumping operation
+        self.circle.set(true);
         exclude_from_peek(node);
         if enabled {
             Self::to_topmost(node);
@@ -297,6 +303,25 @@ mod tests {
             assert!(!hwnd.is_null(), "native fixture window must be created");
             TestWindow(hwnd)
         }
+    }
+
+    #[test]
+    fn lowered_circles_borrow_the_topmost_band_over_the_desktop_only() {
+        let node = window("STATIC", std::ptr::null_mut());
+        let desktop = window("Progman", std::ptr::null_mut());
+        let app = window("STATIC", std::ptr::null_mut());
+        unsafe {
+            ShowWindow(desktop.0, SW_SHOWNOACTIVATE);
+            ShowWindow(app.0, SW_SHOWNOACTIVATE);
+            ShowWindow(node.0, SW_SHOWNOACTIVATE);
+        }
+        let host = WindowHost::default();
+        host.set_always_on_top(node.0, false);
+        let topmost = || unsafe { GetWindowLongW(node.0, GWL_EXSTYLE) } as u32 & WS_EX_TOPMOST != 0;
+        host.foreground_changed(node.0, desktop.0);
+        assert!(topmost(), "Show Desktop must not cover a circle");
+        host.foreground_changed(node.0, app.0);
+        assert!(!topmost(), "an application covers the circle again");
     }
 
     #[test]
@@ -427,7 +452,7 @@ mod tests {
         unsafe { windows_sys::Win32::UI::WindowsAndMessaging::ShowWindow(node.0, windows_sys::Win32::UI::WindowsAndMessaging::SW_HIDE) };
         host.foreground_changed(node.0, desktop.0);
         assert_ne!(unsafe { IsWindowVisible(node.0) }, 0, "desktop reveal must undo Shell hide");
-        assert_eq!(unsafe { GetWindowLongW(node.0, GWL_EXSTYLE) } as u32 & WS_EX_TOPMOST, 0);
+        assert_ne!(unsafe { GetWindowLongW(node.0, GWL_EXSTYLE) } as u32 & WS_EX_TOPMOST, 0);
         unsafe { windows_sys::Win32::UI::WindowsAndMessaging::ShowWindow(node.0, windows_sys::Win32::UI::WindowsAndMessaging::SW_HIDE) };
         host.foreground_changed(node.0, application.0);
         assert_ne!(unsafe { IsWindowVisible(node.0) }, 0, "opening an app must recover a hidden circle");
@@ -471,7 +496,7 @@ mod tests {
         host.window_pos_changing(node.0, &mut hide);
         assert_eq!(hide.flags & SWP_HIDEWINDOW, 0);
         assert_ne!(hide.flags & SWP_SHOWWINDOW, 0);
-        assert_eq!(unsafe { GetWindowLongW(node.0, GWL_EXSTYLE) } as u32 & WS_EX_TOPMOST, 0);
+        assert_ne!(unsafe { GetWindowLongW(node.0, GWL_EXSTYLE) } as u32 & WS_EX_TOPMOST, 0);
         assert!(host.raised.get());
     }
 
@@ -487,7 +512,7 @@ mod tests {
         host.foreground_changed(node.0, tray.0);
         assert_ne!(unsafe { IsWindowVisible(node.0) }, 0, "taskbar Show Desktop must recover a Shell-hidden circle");
         assert!(host.raised.get(), "taskbar focus preserves desktop ordering");
-        assert_eq!(unsafe { GetWindowLongW(node.0, GWL_EXSTYLE) } as u32 & WS_EX_TOPMOST, 0);
+        assert_ne!(unsafe { GetWindowLongW(node.0, GWL_EXSTYLE) } as u32 & WS_EX_TOPMOST, 0);
     }
 
     #[test]
