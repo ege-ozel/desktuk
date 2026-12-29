@@ -547,6 +547,19 @@ fn navigate(target: Target) {
 }
 unsafe extern "system" fn input_proc(hwnd: HWND, msg: u32, w: WPARAM, l: LPARAM, _id: usize, _data: usize) -> LRESULT {
     match msg {
+        WM_LBUTTONDOWN if handles().is_some_and(|(_, _, list)| list == hwnd) => {
+            let hit = SendMessageW(hwnd, LB_ITEMFROMPOINT, 0, l) as u32;
+            let row = ACTIVE.with(|s| s.borrow().as_ref().and_then(|s| s.matches.get((hit & 0xffff) as usize).cloned()));
+            if let (0, Some(SlotRef::Item(path))) = (hit >> 16, row) {
+                if super::external_drag::drag_from_list(hwnd, l, app().controller.get(), &path) {
+                    return 0;
+                }
+                // DragDetect consumed the release; give the list its click back.
+                DefSubclassProc(hwnd, msg, w, l);
+                return SendMessageW(hwnd, WM_LBUTTONUP, 0, l);
+            }
+            DefSubclassProc(hwnd, msg, w, l)
+        }
         WM_KEYDOWN if w == VK_ESCAPE as usize => {
             let ring = ACTIVE.with(|s| s.borrow().as_ref().is_some_and(|s| s.target.is_none()));
             if ring {

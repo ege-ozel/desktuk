@@ -4,12 +4,18 @@ use std::path::Path;
 use std::sync::atomic::{AtomicU32, Ordering};
 
 use windows::core::{Interface, GUID, PCWSTR};
-use windows::Win32::Foundation::E_FAIL;
-use windows::Win32::System::Com::IDataObject;
+use windows::Win32::Foundation::{COLORREF, E_FAIL, POINT, SIZE};
+use windows::Win32::Graphics::Gdi::{DeleteObject, GetObjectW, BITMAP, HGDIOBJ};
+use windows::Win32::System::Com::{CoCreateInstance, IDataObject, CLSCTX_INPROC_SERVER};
 use windows::Win32::System::Ole::{OleInitialize, OleUninitialize, DROPEFFECT_COPY};
 use windows::Win32::UI::Shell::Common::ITEMIDLIST;
-use windows::Win32::UI::Shell::{ILClone, ILFindChild, ILFree, ILRemoveLastID, SHCreateDataObject, SHParseDisplayName};
-use windows_sys::Win32::Foundation::HWND;
+use windows::Win32::UI::Shell::{
+    CLSID_DragDropHelper, IDragSourceHelper, ILClone, ILFindChild, ILFree, ILRemoveLastID, IShellItemImageFactory, SHCreateDataObject,
+    SHCreateItemFromParsingName, SHParseDisplayName, SHDRAGIMAGE, SIIGBF_ICONONLY, SIIGBF_INCACHEONLY, SIIGBF_THUMBNAILONLY,
+};
+use windows_sys::Win32::Foundation::{HWND, LPARAM};
+use windows_sys::Win32::Graphics::Gdi::ClientToScreen;
+use windows_sys::Win32::UI::Input::KeyboardAndMouse::DragDetect;
 
 const DRAGDROP_S_DROP: i32 = 0x0004_0100;
 const DRAGDROP_S_CANCEL: i32 = 0x0004_0101;
@@ -77,6 +83,45 @@ unsafe extern "system" {
     fn SHDoDragDrop(hwnd: HWND, data: *mut std::ffi::c_void, source: *mut std::ffi::c_void, effect: u32, result: *mut u32) -> i32;
 }
 
+/// Shows the file beside the pointer: Explorer's cached thumbnail when there is one,
+/// otherwise its icon. Never generates a thumbnail, so no codec or handler is loaded.
+unsafe fn attach_drag_image(data: &IDataObject, path: &Path) -> windows::core::Result<()> {
+    use std::os::windows::ffi::OsStrExt;
+    let wide: Vec<u16> = path.as_os_str().encode_wide().chain(std::iter::once(0)).collect();
+    let factory: IShellItemImageFactory = SHCreateItemFromParsingName(PCWSTR(wide.as_ptr()), None)?;
+    let size = SIZE { cx: 96, cy: 96 };
+    let image = factory.GetImage(size, SIIGBF_THUMBNAILONLY | SIIGBF_INCACHEONLY).or_else(|_| factory.GetImage(size, SIIGBF_ICONONLY))?;
+    let mut bitmap = BITMAP::default();
+    GetObjectW(HGDIOBJ(image.0), std::mem::size_of::<BITMAP>() as i32, Some((&mut bitmap as *mut BITMAP).cast()));
+    let helper: IDragSourceHelper = CoCreateInstance(&CLSID_DragDropHelper, None, CLSCTX_INPROC_SERVER)?;
+    let info = SHDRAGIMAGE {
+        sizeDragImage: SIZE { cx: bitmap.bmWidth, cy: bitmap.bmHeight },
+        ptOffset: POINT { x: bitmap.bmWidth / 2, y: bitmap.bmHeight / 2 },
+        hbmpDragImage: image,
+        crColorKey: COLORREF(u32::MAX),
+    };
+    // The helper owns the bitmap on success.
+    helper.InitializeFromBitmap(&info, data).inspect_err(|_| {
+        let _ = DeleteObject(HGDIOBJ(image.0));
+    })
+}
+
+/// Drags the file of a list row if the button moves past the drag threshold.
+/// Returns false for a plain click, which the caller must still deliver.
+pub fn drag_from_list(list: HWND, point: LPARAM, owner: HWND, path: &Path) -> bool {
+    let mut at = windows_sys::Win32::Foundation::POINT { x: crate::win::x_lparam(point), y: crate::win::y_lparam(point) };
+    unsafe {
+        ClientToScreen(list, &mut at);
+        if DragDetect(list, at) == 0 {
+            return false;
+        }
+    }
+    if let Err(error) = start(owner, path) {
+        crate::dlog!("list file drag failed for {}: {error}", path.display());
+    }
+    true
+}
+
 /// Starts a copy-style OLE drag. The source file and DeskTuk reference are never moved.
 pub fn start(owner: HWND, path: &Path) -> windows::core::Result<()> {
     // The app thread is already a COM STA; OleInitialize enables the OLE drag loop.
@@ -115,6 +160,9 @@ unsafe fn start_initialized(owner: HWND, path: &Path) -> windows::core::Result<(
     ILFree(Some(parent));
     ILFree(Some(absolute));
     let data = data_result?;
+    if let Err(error) = attach_drag_image(&data, path) {
+        crate::dlog!("drag image unavailable: {error}");
+    }
 
     let mut source = Box::new(DropSource { vtable: &DROP_SOURCE_VTABLE, references: AtomicU32::new(1) });
     let source_ptr: *mut DropSource = &mut *source;
@@ -123,5 +171,24 @@ unsafe fn start_initialized(owner: HWND, path: &Path) -> windows::core::Result<(
     match status {
         0 | DRAGDROP_S_DROP | DRAGDROP_S_CANCEL => Ok(()),
         error => Err(windows::core::Error::from_hresult(windows::core::HRESULT(error))),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_shell_data_object_accepts_the_drag_image() {
+        unsafe {
+            OleInitialize(None).expect("ole");
+            let path = std::env::current_exe().expect("fixture path");
+            let item: windows::Win32::UI::Shell::IShellItem =
+                SHCreateItemFromParsingName(&windows::core::HSTRING::from(path.as_os_str()), None).expect("item");
+            let data: IDataObject = item.BindToHandler(None, &windows::Win32::UI::Shell::BHID_DataObject).expect("data");
+            attach_drag_image(&data, &path).expect("drag image");
+            drop((data, item));
+            OleUninitialize();
+        }
     }
 }

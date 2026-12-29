@@ -508,6 +508,18 @@ unsafe extern "system" fn input_proc(hwnd: HWND, msg: u32, w: WPARAM, l: LPARAM,
             if let Some((widget, _, _)) = controls {
                 SetForegroundWindow(GetAncestor(widget, GA_ROOT));
             }
+            if let Some((_, _, list)) = controls.filter(|(_, _, list)| *list == hwnd) {
+                let hit = SendMessageW(list, LB_ITEMFROMPOINT, 0, l) as u32;
+                let row = STATE.with(|s| s.borrow().as_ref().and_then(|s| s.matches.get((hit & 0xffff) as usize).cloned()));
+                if let (0, Some(Row::File(path))) = (hit >> 16, row) {
+                    if circles::external_drag::drag_from_list(list, l, app().controller.get(), &path) {
+                        return 0;
+                    }
+                    // DragDetect consumed the release; give the list its click back.
+                    DefSubclassProc(hwnd, msg, w, l);
+                    return SendMessageW(hwnd, WM_LBUTTONUP, 0, l);
+                }
+            }
             DefSubclassProc(hwnd, msg, w, l)
         }
         WM_LBUTTONUP if controls.is_some_and(|(_, _, list)| list == hwnd) => {

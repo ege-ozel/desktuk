@@ -562,8 +562,20 @@ pub fn refresh() {
 pub fn on_shell_change(change: &crate::watch::Change) {
     let paths = with(|r| {
         let mut paths: Vec<PathBuf> = r.page.iter().filter_map(|s| s.item.as_ref().map(|i| i.path.clone())).collect();
-        crate::watch::apply_change(&mut paths, change)
+        let mut changed = crate::watch::apply_change(&mut paths, change);
+        if !changed.is_empty() {
+            // A new load replaces the queued one, so keep still-unloaded slots in it.
+            for slot in r.page.iter().filter(|s| !s.loaded) {
+                if let SlotRef::Item(p) = &slot.r {
+                    if !changed.contains(p) {
+                        changed.push(p.clone());
+                    }
+                }
+            }
+        }
+        changed
     });
+    // Re-extracts the bitmap too: a replaced icon can keep the same system-list index.
     if let Some(paths) = paths {
         spawn_loader(paths);
     }
@@ -1121,6 +1133,8 @@ fn start_external_drag(hwnd: HWND) {
     reset_item_pointer();
     super::drag_preview::close();
     uninstall_mouse_hook();
+    // Out of the target's way. Moved, not hidden: it keeps focus, so Esc still cancels.
+    unsafe { SetWindowPos(hwnd, std::ptr::null_mut(), -32000, -32000, 0, 0, SWP_NOSIZE | SWP_NOZORDER | SWP_NOACTIVATE) };
     match super::external_drag::start(hwnd, &path) {
         Ok(()) => dlog!("external file drag finished: {}", path.display()),
         Err(error) => dlog!("external file drag failed for {}: {error}", path.display()),
@@ -1130,8 +1144,7 @@ fn start_external_drag(hwnd: HWND) {
     EXPORTING.set(false);
     super::drag_capture::end(hwnd);
     if with(|r| r.hwnd == hwnd).unwrap_or(false) {
-        install_mouse_hook();
-        close_if_outside();
+        close_now();
     }
     super::interaction_ended();
 }

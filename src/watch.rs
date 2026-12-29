@@ -6,17 +6,22 @@ use windows_sys::Win32::Foundation::{HANDLE, HWND};
 use windows_sys::Win32::UI::Shell::Common::ITEMIDLIST;
 use windows_sys::Win32::UI::Shell::{
     SHCNRF_NewDelivery, SHCNRF_ShellLevel, SHChangeNotification_Lock, SHChangeNotification_Unlock, SHChangeNotifyDeregister,
-    SHChangeNotifyEntry, SHChangeNotifyRegister, SHGetPathFromIDListW, SHCNE_CREATE, SHCNE_DELETE, SHCNE_RENAMEFOLDER, SHCNE_RENAMEITEM,
-    SHCNE_UPDATEITEM,
+    SHChangeNotifyEntry, SHChangeNotifyRegister, SHGetPathFromIDListW, SHCNE_ASSOCCHANGED, SHCNE_CREATE, SHCNE_DELETE, SHCNE_RENAMEFOLDER,
+    SHCNE_RENAMEITEM, SHCNE_UPDATEITEM,
 };
 
 /// One decoded shell notification about a path.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Change {
-    Renamed { from: PathBuf, to: PathBuf },
+    Renamed {
+        from: PathBuf,
+        to: PathBuf,
+    },
     Removed(PathBuf),
     Updated(PathBuf),
     Created(PathBuf),
+    /// Association/icon-cache reset: every shown icon may be stale.
+    Icons,
 }
 
 fn same(a: &Path, b: &Path) -> bool {
@@ -40,6 +45,7 @@ fn strip_prefix_ci(path: &Path, prefix: &Path) -> Option<PathBuf> {
 pub fn apply_change(paths: &mut [PathBuf], change: &Change) -> Vec<PathBuf> {
     let mut requery = Vec::new();
     match change {
+        Change::Icons => requery.extend_from_slice(paths),
         Change::Renamed { from, to } => {
             for p in paths.iter_mut() {
                 if let Some(rest) = strip_prefix_ci(p, from) {
@@ -62,7 +68,7 @@ pub fn apply_change(paths: &mut [PathBuf], change: &Change) -> Vec<PathBuf> {
 /// Registers `controller` for shell change messages (`WM_APP_SHELL_CHANGE`). Returns 0 on failure.
 pub fn register(controller: HWND) -> u32 {
     let entry = SHChangeNotifyEntry { pidl: std::ptr::null_mut(), fRecursive: 1 };
-    let events = (SHCNE_RENAMEITEM | SHCNE_RENAMEFOLDER | SHCNE_DELETE | SHCNE_UPDATEITEM | SHCNE_CREATE) as i32;
+    let events = (SHCNE_RENAMEITEM | SHCNE_RENAMEFOLDER | SHCNE_DELETE | SHCNE_UPDATEITEM | SHCNE_CREATE | SHCNE_ASSOCCHANGED) as i32;
     unsafe {
         SHChangeNotifyRegister(controller, SHCNRF_ShellLevel | SHCNRF_NewDelivery, events, crate::app::WM_APP_SHELL_CHANGE, 1, &entry)
     }
@@ -93,6 +99,10 @@ pub fn decode(wparam: usize, lparam: isize) -> Option<Change> {
         let lock: HANDLE = SHChangeNotification_Lock(wparam as HANDLE, lparam as u32, &mut pidls, &mut event);
         if lock.is_null() {
             return None;
+        }
+        if event as u32 == SHCNE_ASSOCCHANGED {
+            SHChangeNotification_Unlock(lock);
+            return Some(Change::Icons);
         }
         if pidls.is_null() {
             SHChangeNotification_Unlock(lock);
@@ -126,6 +136,12 @@ mod tests {
         assert_eq!(v[0], p(r"C:\Users\x\Desktop\New.txt"));
         assert_eq!(v[1], p(r"C:\other.txt"));
         assert_eq!(q, vec![p(r"C:\Users\x\Desktop\New.txt")]);
+    }
+
+    #[test]
+    fn icon_reset_requeries_every_path() {
+        let mut v = vec![p(r"C:\a.lnk"), p(r"C:\Folder")];
+        assert_eq!(apply_change(&mut v, &Change::Icons), v);
     }
 
     #[test]
