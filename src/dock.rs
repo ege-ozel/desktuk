@@ -37,8 +37,6 @@ const TOOLS_H: i32 = 38;
 const TOOLS_GAP: i32 = 11;
 const GAP: i32 = 4;
 const ROW_H: i32 = 28;
-const ACTION_TIMER: usize = 1;
-const ACTION_DWELL_MS: u32 = 300;
 const UI_TIMER: usize = 2;
 #[derive(Clone, Copy)]
 struct HoverEase<const N: usize> {
@@ -96,9 +94,6 @@ thread_local! {
     static TRACKING: Cell<bool> = const { Cell::new(false) };
     static ACTION_TARGET: Cell<Option<bool>> = const { Cell::new(None) };
     static PAINT_BUFFER: RefCell<Option<circles::surface::Surface>> = const { RefCell::new(None) };
-    static ACTION_START: Cell<Option<f64>> = const { Cell::new(None) };
-    static ACTION_HOVER: Cell<bool> = const { Cell::new(false) };
-    static ACTION_INSIDE: Cell<bool> = const { Cell::new(false) };
     static VISIBILITY_CACHE: RefCell<Option<(VisibilityKey, circles::surface::Surface)>> = const { RefCell::new(None) };
 }
 
@@ -141,9 +136,6 @@ pub fn locked() -> bool {
 fn toggle_lock(hwnd: HWND) {
     circles::launcher::close();
     crate::hint::hide();
-    cancel_dwell(hwnd);
-    ACTION_INSIDE.set(false);
-    ACTION_HOVER.set(false);
     let changed = if let Ok(mut board) = app::app().board.try_borrow_mut() {
         board.dock_locked = !board.dock_locked;
         true
@@ -163,8 +155,6 @@ fn toggle_lock(hwnd: HWND) {
 // Freeze the completed icon while showing/hiding windows pumps nested paints.
 // Never expose a partially updated board or reset to the old dwell endpoint.
 fn finish_visibility(hwnd: HWND) {
-    unsafe { KillTimer(hwnd, ACTION_TIMER) };
-    ACTION_START.set(None);
     ACTION_TARGET.set(Some(!circles::any_visible()));
     circles::toggle_visibility();
     ACTION_TARGET.set(None);
@@ -177,15 +167,6 @@ fn visibility_frame(visible: bool, progress: Option<f32>, target: Option<bool>) 
         Some(target) => (target, None),
         None => (visible, progress),
     }
-}
-
-fn cancel_dwell(hwnd: HWND) {
-    unsafe { KillTimer(hwnd, ACTION_TIMER) };
-    if ACTION_START.take().is_none() {
-        return;
-    }
-    let rect = action_rect(unsafe { GetDpiForWindow(hwnd) }.max(96));
-    unsafe { InvalidateRect(hwnd, &rect, 0) };
 }
 
 fn mode_lock(dpi: u32, _expanded: bool) -> RECT {
@@ -254,9 +235,6 @@ fn set_expanded(hwnd: HWND, expanded: bool) {
     let new_action = mode_action(dpi, expanded);
     let new_action_center_y = (new_action.top + new_action.bottom) / 2;
     TOP_ANCHOR.set(Some(from.top + old_action_center_y - new_action_center_y));
-    cancel_dwell(hwnd);
-    ACTION_INSIDE.set(false);
-    ACTION_HOVER.set(false);
     set_control_hover(hwnd, 0);
     // Resize exactly once; intermediate native sizes caused clipped/redrawn frames.
     place(hwnd);
@@ -420,13 +398,6 @@ pub fn save_position() {
         board.dock_edge = EDGE.get();
     }
     app::app().save_config();
-}
-
-pub fn after_drag() {
-    // Require a fresh hover entry after moving, while allowing a deliberate click.
-    ACTION_START.set(None);
-    ACTION_INSIDE.set(true);
-    ACTION_HOVER.set(false);
 }
 
 fn screen_point(hwnd: HWND, lparam: isize) -> POINT {
@@ -660,7 +631,7 @@ fn visibility_surface(size: i32, dpi: u32, visible: bool, progress: Option<f32>,
             );
             let fold = line_distance(px, py, (17.0, 25.5), (31.5, 25.5));
             blend_pixel(pixel, folder, ((0.65 - fold) * factor + 0.5).clamp(0.0, 1.0) * 0.65);
-            let slash = line_distance(px, py, (15.0, 15.0), (34.0, 34.0));
+            let slash = line_distance(px, py, (11.5, 11.5), (36.5, 36.5));
             // A wider background halo separates the hidden slash from the folder.
             blend_pixel(pixel, color, ((2.3 - slash) * factor + 0.5).clamp(0.0, 1.0) * (1.0 - level));
             let hidden = 1.0 - level;
@@ -968,10 +939,7 @@ fn paint_contents(hdc: windows_sys::Win32::Graphics::Gdi::HDC, client: RECT, dpi
                 DeleteObject(heading_font);
             }
         }
-        let progress = ACTION_START
-            .get()
-            .map(|start| circles::geom::ease_out_cubic((crate::diag::since_start_ms() - start) / ACTION_DWELL_MS as f64) as f32);
-        let (switch_on, progress) = visibility_frame(switch_on, progress, ACTION_TARGET.get());
+        let (switch_on, progress) = visibility_frame(switch_on, None, ACTION_TARGET.get());
         let key = VisibilityKey {
             size: switch_rect.right - switch_rect.left,
             dpi,
@@ -1050,15 +1018,13 @@ unsafe fn click_client(hwnd: HWND, x: i32, y: i32) {
     } else if control_at(dpi, POINT { x, y }) == 6 {
         crate::catalog::toggle(hwnd, current_edge().unwrap_or(dock_layout::Edge::Right), work_area());
     } else if x >= action_left && x < action_right && y >= action_top && y < action_bottom {
-        cancel_dwell(hwnd);
         if locked() {
             update_lock_hint(hwnd, dpi, POINT { x, y }, rows().len());
             crate::hint::fire(hwnd);
         }
-        if !locked() && !ACTION_HOVER.replace(true) {
+        if !locked() {
             finish_visibility(hwnd);
         }
-        ACTION_INSIDE.set(true);
     }
 }
 
@@ -1092,23 +1058,7 @@ unsafe extern "system" fn wndproc(hwnd: HWND, msg: u32, wparam: usize, lparam: i
             let x = win::x_lparam(lparam);
             let y = win::y_lparam(lparam);
             let dpi = GetDpiForWindow(hwnd).max(96);
-            let action = action_rect(dpi);
-            let (action_top, action_bottom, action_left, action_right) = (action.top, action.bottom, action.left, action.right);
             set_control_hover(hwnd, control_at(dpi, POINT { x, y }));
-            let hovering_action = !locked()
-                && control_at(dpi, POINT { x, y }) == 0
-                && x >= action_left
-                && x < action_right
-                && y >= action_top
-                && y < action_bottom;
-            if hovering_action && !ACTION_INSIDE.replace(true) {
-                ACTION_START.set(Some(crate::diag::since_start_ms()));
-                unsafe { SetTimer(hwnd, ACTION_TIMER, 16, None) };
-            } else if !hovering_action {
-                cancel_dwell(hwnd);
-                ACTION_HOVER.set(false);
-                ACTION_INSIDE.set(false);
-            }
             let entries = rows();
             update_lock_hint(hwnd, dpi, POINT { x, y }, entries.len());
             0
@@ -1116,9 +1066,6 @@ unsafe extern "system" fn wndproc(hwnd: HWND, msg: u32, wparam: usize, lparam: i
         WM_MOUSELEAVE => {
             crate::hint::hide();
             TRACKING.set(false);
-            cancel_dwell(hwnd);
-            ACTION_INSIDE.set(false);
-            ACTION_HOVER.set(false);
             set_control_hover(hwnd, 0);
             0
         }
@@ -1130,39 +1077,9 @@ unsafe extern "system" fn wndproc(hwnd: HWND, msg: u32, wparam: usize, lparam: i
             ui_tick(hwnd);
             0
         }
-        WM_TIMER if wparam == ACTION_TIMER => {
-            if ACTION_START.get().is_none() {
-                return 0; // A killed timer may already have a message queued.
-            }
-            if dock_drag::active() || locked() {
-                cancel_dwell(hwnd);
-                return 0;
-            }
-            let mut cursor = POINT { x: 0, y: 0 };
-            let dpi = GetDpiForWindow(hwnd).max(96);
-            let action = action_rect(dpi);
-            let inside = GetCursorPos(&mut cursor) != 0
-                && ScreenToClient(hwnd, &mut cursor) != 0
-                && win::rect_contains(&action, cursor)
-                && control_at(dpi, cursor) == 0;
-            if !inside {
-                cancel_dwell(hwnd);
-                ACTION_INSIDE.set(false);
-                ACTION_HOVER.set(false);
-            } else if ACTION_START.get().is_some_and(|t| crate::diag::since_start_ms() - t >= ACTION_DWELL_MS as f64) {
-                if !ACTION_HOVER.replace(true) {
-                    finish_visibility(hwnd);
-                } else {
-                    cancel_dwell(hwnd);
-                }
-            }
-            InvalidateRect(hwnd, &action, 0);
-            0
-        }
         WM_LBUTTONDOWN => {
             crate::hint::hide();
             dock_drag::prepare_click();
-            cancel_dwell(hwnd);
             let dpi = GetDpiForWindow(hwnd).max(96);
             let point = POINT { x: win::x_lparam(lparam), y: win::y_lparam(lparam) };
             // Child catalog controls own the lower area.
@@ -1198,7 +1115,6 @@ unsafe extern "system" fn wndproc(hwnd: HWND, msg: u32, wparam: usize, lparam: i
         }
         WM_RBUTTONUP => {
             crate::hint::hide();
-            cancel_dwell(hwnd);
             let mut point = POINT { x: 0, y: 0 };
             GetCursorPos(&mut point);
             circles::dock_menu(point);
@@ -1239,7 +1155,6 @@ unsafe extern "system" fn wndproc(hwnd: HWND, msg: u32, wparam: usize, lparam: i
             CONTROL_EASE.set(None);
             LOCK_FRAMES.with(|slot| slot.borrow_mut().take());
             TOOL_ICONS.with(|slot| slot.borrow_mut().take());
-            cancel_dwell(hwnd);
             PAINT_BUFFER.with(|slot| slot.borrow_mut().take());
             VISIBILITY_CACHE.with(|slot| slot.borrow_mut().take());
             dock_drag::shutdown();
@@ -1363,7 +1278,6 @@ mod tests {
         let action = action_rect(192);
         assert_eq!((action.left, action.top, 128 - action.right, 264 - action.bottom), (16, 72, 16, 96));
         EXPANDED.set(true);
-        assert_eq!(scale(ACTION_DWELL_MS as i32, 192), 600);
         assert_eq!(scale(ROW_H, 192), 56);
     }
 

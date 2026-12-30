@@ -48,7 +48,7 @@ Panelin boş alanlarından sol tuşla tutup sürükleyin. Panel, monitörün ça
 
 ### 9. Kilidi kullanın
 
-Sol üstteki kilit, çemberlerin hover ile açılmasını ve merkezdeki göster/gizle düğmesini durdurur. Panelden dosya arama ve sürükleme kullanılabilir. Engellenen düğmede beklemek veya ona basmak açıklama gösterir.
+Sol üstteki kilit, çemberlerin hover ile açılmasını ve merkezdeki göster/gizle düğmesini durdurur. Panelden dosya arama ve sürükleme kullanılabilir. Engellenen düğmeye basmak açıklama gösterir.
 
 ### 10. Ayarlar ve yardım
 
@@ -110,7 +110,7 @@ Drag a circle by its centre or empty background with the left button; the middle
 
 ### 9. Use the lock
 
-The top-left lock stops circles opening on hover and disables the centre show/hide tile. Panel file search and dragging remain available. Hovering or clicking a disabled control shows an explanation.
+The top-left lock stops circles opening on hover and disables the centre show/hide tile. Panel file search and dragging remain available. Clicking a disabled control shows an explanation.
 
 ### 10. Settings and help
 

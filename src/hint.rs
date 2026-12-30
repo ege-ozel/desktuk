@@ -54,10 +54,7 @@ impl Tip {
                 "Paneli büyütmeden arama ve çember listesini açın.",
                 "Open search and the circle list without expanding the panel.",
             ),
-            Self::Visibility => i18n::choose(
-                "Çemberleri göster / gizle. Düğmenin üzerinde bekleyin veya tıklayın.",
-                "Show / hide circles. Hover briefly over the button or click it.",
-            ),
+            Self::Visibility => i18n::choose("Çemberleri göster / gizle. Düğmeye tıklayın.", "Show / hide circles. Click the button."),
             Self::Files => i18n::choose(
                 "Dosya listesini açıp arayın. Yazmak filtreler; Enter veya çift tıklama dosyayı açar.",
                 "Open and search files. Typing filters; Enter or double-click opens the selected file.",

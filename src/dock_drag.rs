@@ -96,7 +96,6 @@ fn finish(released: bool) -> bool {
         } else {
             dock::restore_anchor(p.hwnd, p.previous, p.previous_top, p.previous_edge);
         }
-        dock::after_drag();
     }
     crate::circles::interaction_ended();
     p.moving

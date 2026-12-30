@@ -2266,3 +2266,8 @@ Owner: always-in-front gets in the way.
 
 - [x] Move an item or open a circle from the search box; preview first, Enter runs; no new dependency.
 - [ ] Physical check: type and dictate (Win+H) each form.
+
+### D92 - the panel show/hide button is click only
+
+- [x] Hover no longer toggles circles; the closed icon has a longer slash.
+- [ ] Physical check: click twice without leaving the button.
