@@ -103,20 +103,15 @@ impl Item {
     pub fn icon(&mut self, px: i32) -> HICON {
         if self.icon.is_null() || self.icon_px != px {
             self.release_icon();
-            let list = if px <= 48 { SHIL_EXTRALARGE } else { SHIL_JUMBO };
-            let mut himl: *mut core::ffi::c_void = std::ptr::null_mut();
-            let hr = unsafe { SHGetImageList(list as i32, &IID_IIMAGELIST, &mut himl) };
-            if hr >= 0 && !himl.is_null() {
-                // An IImageList* may be used directly as an HIMAGELIST (documented interop).
-                let style = ILD_TRANSPARENT | (self.overlay << 8); // INDEXTOOVERLAYMASK
-                self.icon = unsafe { ImageList_GetIcon(himl as HIMAGELIST, self.sys_index, style) };
-                // SHGetImageList returned a COM reference, not a borrowed global list.
-                unsafe {
-                    use windows::core::Interface;
-                    drop(windows::core::IUnknown::from_raw(himl));
-                }
-            }
+            self.icon = list_icon(px, self.sys_index, self.overlay);
             self.icon_px = px;
+            // A type without a large image gets a small one in the corner of an empty
+            // jumbo cell; take the 48 px image instead and let drawing stretch it.
+            if px > 48 && !self.icon.is_null() && icon_is_padded(self.icon) {
+                self.release_icon();
+                self.icon = self.icon(48);
+                self.icon_px = px;
+            }
         }
         self.icon
     }
@@ -161,6 +156,87 @@ pub struct RingBatch {
     pub entries: Vec<(PathBuf, Meta, LoadedIcon)>,
 }
 
+/// The system image list's icon: the same one Explorer shows, with its overlay.
+fn list_icon(px: i32, sys_index: i32, overlay: u32) -> HICON {
+    let list = if px <= 48 { SHIL_EXTRALARGE } else { SHIL_JUMBO };
+    let mut himl: *mut core::ffi::c_void = std::ptr::null_mut();
+    let hr = unsafe { SHGetImageList(list as i32, &IID_IIMAGELIST, &mut himl) };
+    if hr < 0 || himl.is_null() {
+        return std::ptr::null_mut();
+    }
+    // An IImageList* may be used directly as an HIMAGELIST (documented interop).
+    let style = ILD_TRANSPARENT | (overlay << 8); // INDEXTOOVERLAYMASK
+    let icon = unsafe { ImageList_GetIcon(himl as HIMAGELIST, sys_index, style) };
+    // SHGetImageList returned a COM reference, not a borrowed global list.
+    unsafe {
+        use windows::core::Interface;
+        drop(windows::core::IUnknown::from_raw(himl));
+    }
+    icon
+}
+
+/// Such a type's thumbnail is its small icon in a frame, so the loader leaves it alone.
+fn lacks_large_icon(sys_index: i32) -> bool {
+    let icon = list_icon(256, sys_index, 0);
+    if icon.is_null() {
+        return false;
+    }
+    let padded = icon_is_padded(icon);
+    unsafe { DestroyIcon(icon) };
+    padded
+}
+
+/// True when everything visible sits in half the width and half the height.
+fn pixels_are_padded(pixels: &[u32], w: usize, h: usize) -> bool {
+    let (mut left, mut top, mut right, mut bottom) = (w, h, 0, 0);
+    for (i, p) in pixels.iter().enumerate() {
+        // Alpha, or colour for icons that rely on a mask instead.
+        if *p != 0 {
+            let (x, y) = (i % w, i / w);
+            (left, top, right, bottom) = (left.min(x), top.min(y), right.max(x + 1), bottom.max(y + 1));
+        }
+    }
+    right > left && (right - left) * 2 <= w && (bottom - top) * 2 <= h
+}
+
+fn icon_is_padded(icon: HICON) -> bool {
+    use windows_sys::Win32::Graphics::Gdi::{
+        CreateCompatibleDC, DeleteDC, DeleteObject, GetDIBits, GetObjectW, BITMAP, BITMAPINFO, BITMAPINFOHEADER, BI_RGB, DIB_RGB_COLORS,
+    };
+    use windows_sys::Win32::UI::WindowsAndMessaging::{GetIconInfo, ICONINFO};
+    unsafe {
+        let mut info: ICONINFO = std::mem::zeroed();
+        if GetIconInfo(icon, &mut info) == 0 {
+            return false;
+        }
+        let mut padded = false;
+        let mut bitmap: BITMAP = std::mem::zeroed();
+        if !info.hbmColor.is_null()
+            && GetObjectW(info.hbmColor, std::mem::size_of::<BITMAP>() as i32, (&mut bitmap as *mut BITMAP).cast()) != 0
+            && (1..=512).contains(&bitmap.bmWidth)
+            && (1..=512).contains(&bitmap.bmHeight)
+        {
+            let (w, h) = (bitmap.bmWidth, bitmap.bmHeight);
+            let mut bi: BITMAPINFO = std::mem::zeroed();
+            bi.bmiHeader.biSize = std::mem::size_of::<BITMAPINFOHEADER>() as u32;
+            bi.bmiHeader.biWidth = w;
+            bi.bmiHeader.biHeight = -h;
+            bi.bmiHeader.biPlanes = 1;
+            bi.bmiHeader.biBitCount = 32;
+            bi.bmiHeader.biCompression = BI_RGB;
+            let mut pixels = vec![0u32; (w * h) as usize];
+            let dc = CreateCompatibleDC(std::ptr::null_mut());
+            if GetDIBits(dc, info.hbmColor, 0, h as u32, pixels.as_mut_ptr().cast(), &mut bi, DIB_RGB_COLORS) == h {
+                padded = pixels_are_padded(&pixels, w as usize, h as usize);
+            }
+            DeleteDC(dc);
+        }
+        DeleteObject(info.hbmColor);
+        DeleteObject(info.hbmMask);
+        padded
+    }
+}
+
 /// Request a bitmap at the actual display size rather than shrinking a padded jumbo
 /// image-list cell. This runs only on the loader thread, never on the UI thread.
 fn sized_icon(path: &Path, px: i32) -> LoadedIcon {
@@ -192,6 +268,11 @@ fn sized_icon(path: &Path, px: i32) -> LoadedIcon {
             }
         }
         DeleteObject(image.0);
+        // Dropping a padded one leaves the UI thread's image-list fallback to draw it.
+        if !icon.is_null() && icon_is_padded(icon) {
+            DestroyIcon(icon);
+            return LoadedIcon(0);
+        }
         LoadedIcon(icon as usize)
     }
 }
@@ -277,7 +358,8 @@ fn run_ring_loader() {
                     break;
                 }
                 let meta = query_meta(&p);
-                let icon = if hr >= 0 { sized_icon(&p, job.px) } else { LoadedIcon(0) };
+                let large = hr >= 0 && !(job.px > 48 && lacks_large_icon(meta.sys_index));
+                let icon = if large { sized_icon(&p, job.px) } else { LoadedIcon(0) };
                 entries.push((p, meta, icon));
             }
             if current_ring_load(job.revision) {
@@ -456,5 +538,18 @@ mod tests {
         let mut it = Item::placeholder(PathBuf::from(r"C:\a\b.lnk"));
         it.apply(Meta { name: "b".into(), missing: true, sys_index: 293, overlay: 2 });
         assert_eq!((it.name.as_str(), it.missing, it.sys_index, it.overlay), ("b", true, 293, 2));
+    }
+}
+
+#[cfg(test)]
+mod padded_tests {
+    use super::pixels_are_padded;
+
+    #[test]
+    fn a_small_picture_in_an_empty_cell_is_padded() {
+        let picture = |side: usize| (0..64).map(|i| u32::from(i % 8 < side && i / 8 < side)).collect::<Vec<_>>();
+        assert!(pixels_are_padded(&picture(3), 8, 8));
+        assert!(!pixels_are_padded(&picture(7), 8, 8));
+        assert!(!pixels_are_padded(&picture(0), 8, 8), "blank is not a small picture");
     }
 }

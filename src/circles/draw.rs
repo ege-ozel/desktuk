@@ -46,6 +46,14 @@ pub fn drag_icon(icon: HICON, dpi: u32) -> Option<Surface> {
     Some(s)
 }
 
+/// An anti-aliased colour dot for the colour menu (premultiplied, as menus expect).
+pub fn swatch(color: u32, px: i32) -> Option<Surface> {
+    let mut s = Surface::new(px, px)?;
+    fill_rect(s.dc(), &win::rect(0, 0, px, px), color);
+    geom::mask_disc(s.pixels(), px as usize, px as usize, px as f32 / 2.0 - 1.0);
+    Some(s)
+}
+
 /// The icon-title font scaled to `pct` percent, deleted on drop.
 struct Font(HFONT);
 
@@ -149,16 +157,19 @@ fn dib(color: u32) -> u32 {
 
 const BODY_TOP: u32 = 0x2c_4156;
 const BODY_BOTTOM: u32 = 0x14_202a;
+const TINT: u32 = 30;
 
-fn body_color(y: i32, d: i32) -> u32 {
-    blend(BODY_TOP, BODY_BOTTOM, (y.clamp(0, d - 1) * 255 / (d - 1).max(1)) as u32)
+/// The gradient at row `y`, lightly tinted by the circle's colour (`accent` in DIB order).
+fn body_color(y: i32, d: i32, accent: u32) -> u32 {
+    let base = blend(BODY_TOP, BODY_BOTTOM, (y.clamp(0, d - 1) * 255 / (d - 1).max(1)) as u32);
+    blend(base, accent, TINT)
 }
 
 /// The vertical gradient every disc is made of, with its faint lit edge at `radius`.
-fn lit_body(s: &mut Surface, radius: f32) {
+fn lit_body(s: &mut Surface, radius: f32, accent: u32) {
     let d = s.w;
     for (index, p) in s.pixels().iter_mut().enumerate() {
-        *p = body_color(index as i32 / d, d);
+        *p = body_color(index as i32 / d, d, accent);
     }
     ring_arc(s, radius - 0.5, 1.0, (0.0, 360.0), |_, _| (0xff_ffff, 34));
 }
@@ -171,7 +182,7 @@ pub fn circle(s: &mut Surface, dpi: u32, name: &str, detail: &str, locked: bool,
     let sc = |v| win::scale(v, dpi);
     let margin = sc(4);
     let radius = (d / 2 - margin) as f32;
-    lit_body(s, radius);
+    lit_body(s, radius, dib(accent));
     let rim = dib(accent);
     let thick = sc(3).max(2) as f32;
     if locked {
@@ -216,7 +227,7 @@ pub fn circle(s: &mut Surface, dpi: u32, name: &str, detail: &str, locked: bool,
             if locked {
                 let side = sc(22);
                 let y = d * 57 / 100 - side / 2;
-                let behind = dib(body_color(y + side / 2, d));
+                let behind = dib(body_color(y + side / 2, d, dib(accent)));
                 if let Some(lock) = crate::dock::lock_surface_tint(side, behind, true, SUBTEXT) {
                     unsafe {
                         windows_sys::Win32::Graphics::Gdi::BitBlt(
@@ -329,7 +340,7 @@ pub fn ring(s: &mut Surface, dpi: u32, m: &Metrics, v: &RingView) {
     let c = size / 2;
     let sc = |x| win::scale(x, dpi);
     let edge = m.ring_r as f32;
-    lit_body(s, edge);
+    lit_body(s, edge, dib(v.accent));
     ring_arc(s, edge - sc(3).max(2) as f32 / 2.0, sc(2).max(2) as f32, (0.0, 360.0), |_, _| (dib(v.accent), 255));
     // The hub is the closed circle itself, so opening it does not change its look.
     let searching = v.search.is_some();

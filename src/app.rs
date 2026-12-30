@@ -308,6 +308,7 @@ pub fn run() -> i32 {
     a.notify_id.set(watch::register(controller));
     dlog!("ui={}", ui.name());
     if ui == Ui::Circles {
+        crate::theme::dark_menus();
         circles::start();
         crate::dock::create();
         let shortcut = a.board.borrow().search_hotkey;

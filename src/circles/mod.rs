@@ -35,7 +35,9 @@ use std::cell::{Cell, RefCell};
 use std::path::PathBuf;
 use std::rc::Rc;
 
+use surface::Surface;
 use windows_sys::Win32::Foundation::{HANDLE, HWND, POINT};
+use windows_sys::Win32::Graphics::Gdi::{DeleteObject, HBITMAP};
 use windows_sys::Win32::UI::HiDpi::{GetDpiForSystem, GetDpiForWindow};
 use windows_sys::Win32::UI::WindowsAndMessaging::*;
 
@@ -592,6 +594,7 @@ unsafe fn append_look_items(menu: windows_sys::Win32::UI::WindowsAndMessaging::H
 /// `popup` with the colour submenu checking `current_color`.
 fn popup_coloured(entries: &[(usize, &str)], at: POINT, current_color: u8, current_look: (u8, &str)) -> usize {
     menu_contents::reset();
+    let mut swatches: Vec<HBITMAP> = Vec::new();
     unsafe {
         let m = CreatePopupMenu();
         if m.is_null() {
@@ -634,6 +637,15 @@ fn popup_coloured(entries: &[(usize, &str)], at: POINT, current_color: u8, curre
                     for (index, (tr, en, _)) in crate::theme::CIRCLE_COLORS.iter().enumerate() {
                         let flags = MF_STRING | if index == current_color as usize { MF_CHECKED } else { 0 };
                         AppendMenuW(submenu, flags, IDM_COLOR_FIRST + index, win::wide(crate::i18n::choose(tr, en)).as_ptr());
+                        let px = win::scale(16, GetDpiForSystem());
+                        if let Some(bitmap) = draw::swatch(crate::theme::CIRCLE_COLORS[index].2, px).map(Surface::into_bitmap) {
+                            let mut info: MENUITEMINFOW = std::mem::zeroed();
+                            info.cbSize = std::mem::size_of::<MENUITEMINFOW>() as u32;
+                            info.fMask = MIIM_BITMAP;
+                            info.hbmpItem = bitmap;
+                            SetMenuItemInfoW(submenu, (IDM_COLOR_FIRST + index) as u32, 0, &info);
+                            swatches.push(bitmap);
+                        }
                     }
                     if AppendMenuW(m, MF_POPUP, submenu as usize, win::wide(crate::i18n::choose("Renk", "Colour")).as_ptr()) == 0 {
                         DestroyMenu(submenu);
@@ -667,7 +679,11 @@ fn popup_coloured(entries: &[(usize, &str)], at: POINT, current_color: u8, curre
                 AppendMenuW(m, flags, id, win::wide(crate::i18n::text(label)).as_ptr());
             }
         }
-        track_contents(m, at)
+        let command = track_contents(m, at);
+        swatches.into_iter().for_each(|bitmap| {
+            DeleteObject(bitmap);
+        });
+        command
     }
 }
 

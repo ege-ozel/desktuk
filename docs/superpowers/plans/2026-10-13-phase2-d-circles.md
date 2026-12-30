@@ -2245,3 +2245,9 @@ Owner: always-in-front gets in the way.
 
 - [x] A drag handing focus back, and a file or folder opened from DeskTuk, no longer lower them.
 - [ ] Physical check: summon or show over a window, drag a circle, open a file.
+
+### D88 - small icons, tinted body, dark menus
+
+- [x] A small image in an empty jumbo cell falls back to the 48 px icon.
+- [x] Disc and ring bodies take a faint tint of the circle colour.
+- [x] Native menus are dark (uxtheme ordinals 135/136) with colour dots; no owner drawing.

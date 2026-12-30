@@ -27,6 +27,28 @@ pub fn circle_color(index: u8) -> u32 {
     CIRCLE_COLORS.get(index as usize).unwrap_or(&CIRCLE_COLORS[0]).2
 }
 
+/// Asks Windows to draw this process's native menus dark (rounded on Windows 11).
+/// `uxtheme` exports these only by ordinal; where they are missing menus stay light.
+pub fn dark_menus() {
+    use windows_sys::Win32::System::LibraryLoader::{GetProcAddress, LoadLibraryExW, LOAD_LIBRARY_SEARCH_SYSTEM32};
+    const SET_PREFERRED_APP_MODE: usize = 135;
+    const FLUSH_MENU_THEMES: usize = 136;
+    const FORCE_DARK: i32 = 2;
+    unsafe {
+        let library = LoadLibraryExW(crate::win::wide("uxtheme.dll").as_ptr(), std::ptr::null_mut(), LOAD_LIBRARY_SEARCH_SYSTEM32);
+        if library.is_null() {
+            return;
+        }
+        let set = GetProcAddress(library, SET_PREFERRED_APP_MODE as *const u8);
+        let flush = GetProcAddress(library, FLUSH_MENU_THEMES as *const u8);
+        if let (Some(set), Some(flush)) = (set, flush) {
+            let set: unsafe extern "system" fn(i32) -> i32 = std::mem::transmute(set);
+            set(FORCE_DARK);
+            flush();
+        }
+    }
+}
+
 /// Retain the user's Windows text size; use a consistent installed UI family.
 pub fn font(dpi: u32, semibold: bool, percent: i32) -> HFONT {
     let mut lf: LOGFONTW = unsafe { std::mem::zeroed() };

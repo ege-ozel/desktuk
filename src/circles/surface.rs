@@ -50,6 +50,17 @@ impl Surface {
         }
     }
 
+    /// Keeps the pixels as a plain bitmap (for a menu item); the caller deletes it.
+    pub fn into_bitmap(self) -> HBITMAP {
+        let surface = std::mem::ManuallyDrop::new(self);
+        unsafe {
+            GdiFlush();
+            SelectObject(surface.dc, surface.old);
+            DeleteDC(surface.dc);
+        }
+        surface.bmp
+    }
+
     pub fn dc(&self) -> HDC {
         self.dc
     }
