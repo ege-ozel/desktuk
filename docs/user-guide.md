@@ -125,3 +125,17 @@ Tips explain ordinary controls with a teal border, locked controls with red and 
 The panel's context menu also offers Circles for launching files. Large lists use More submenus of 32 entries. Letter keys select without launching; Enter opens. Files use their default app; folders open in Explorer. Use the tray icon to show DeskTuk or opt into Windows startup. Show desktop icons controls Windows' own icons independently.
 
 [Türkçe kılavuz ↑](#türkçe) · [Back to top ↑](#desktuk-kullanım-kılavuzu--quick-guide)
+
+## Commands in file search
+
+Press `Ctrl+Alt+D`, type a command and check the line under the results, then press Enter.
+Only the reference in a circle moves; the file stays where it is.
+
+| Type | Result |
+| --- | --- |
+| `codespace > muzik` or `codespace'i müziğe al` | moves the item to that circle |
+| `yeni çember Kodlama: codespace` | new circle with that item |
+| `codespace kodlama diye yeni bir çember aç` | the same, spoken style |
+| `move codespace to music`, `new circle Coding` | English forms |
+
+To speak a command, press `Win+H` in the search box (Windows voice typing; it is an online Microsoft service).

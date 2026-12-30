@@ -11,6 +11,7 @@
 
 mod align;
 pub mod circle_win;
+mod command;
 pub mod desktop;
 mod drag_capture;
 mod drag_preview;
@@ -499,6 +500,65 @@ pub fn assign(paths: &[PathBuf], to: Option<Place>) {
     }
     app().save_config();
     refresh_all();
+}
+
+/// The command in `text`, if it is one, against what is on the board and in Recent.
+fn parse_command(text: &str) -> Option<command::Command> {
+    let recent = recent_paths();
+    let b = app().board.try_borrow().ok()?;
+    let items: Vec<PathBuf> = view::all_refs(&b, &recent)
+        .into_iter()
+        .filter_map(|r| match r {
+            view::SlotRef::Item(p) => Some(p),
+            _ => None,
+        })
+        .collect();
+    let names: Vec<String> = b.circles.iter().map(|c| c.name.clone()).collect();
+    command::parse(text, &items, &names)
+}
+
+/// What Enter would do for `text`, shown under the search results.
+pub fn command_preview(text: &str) -> Option<String> {
+    let file = |p: &PathBuf| p.file_name().unwrap_or(p.as_os_str()).to_string_lossy().into_owned();
+    Some(match parse_command(text)? {
+        command::Command::Move { item, to } => {
+            let circle = app().board.try_borrow().ok()?.circles.get(to)?.name.clone();
+            format!("Enter: {} → {circle}", file(&item))
+        }
+        command::Command::Create { name, item } => {
+            let new = crate::i18n::choose("yeni çember", "new circle");
+            match item {
+                Some(item) => format!("Enter: {new} {name} ← {}", file(&item)),
+                None => format!("Enter: {new} {name}"),
+            }
+        }
+    })
+}
+
+/// Only references move; files stay where they are.
+pub fn run_command(text: &str) {
+    match parse_command(text) {
+        Some(command::Command::Move { item, to }) => assign(&[item], Some(Place::Circle(to))),
+        Some(command::Command::Create { name, item }) => {
+            let ci = {
+                let d = geom::metrics(unsafe { GetDpiForSystem() }.max(96)).circle_d;
+                let Ok(mut b) = app().board.try_borrow_mut() else { return };
+                let taken: Vec<(i32, i32)> = b.circles.iter().map(|c| c.pos).chain(b.recent_pos).collect();
+                let anchor = taken.last().copied().unwrap_or((400, 200));
+                let pos = setup::free_places(anchor, d, d / 4, &taken, 1).first().copied().unwrap_or(anchor);
+                let ci = b.add_circle(&name, circle_win::clamp_to_work(pos, d));
+                b.circles[ci].color = (ci % crate::theme::CIRCLE_COLORS.len()) as u8;
+                if let Some(item) = item {
+                    b.assign(&item, Place::Circle(ci));
+                }
+                ci
+            };
+            crate::dlog!("command created circle {ci}");
+            app().save_config();
+            rebuild();
+        }
+        None => {}
+    }
 }
 
 pub fn insert_item(path: &std::path::Path, to: Place, before: Option<&std::path::Path>) {

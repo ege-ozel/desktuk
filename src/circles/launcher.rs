@@ -481,7 +481,8 @@ fn render() {
         SendMessageW(list, LB_SETTOPINDEX, 0, 0);
         SendMessageW(list, WM_SETREDRAW, 1, 0);
         InvalidateRect(list, std::ptr::null(), 1);
-        let caption = format!("{total} {}", i18n::choose("sonuç", "results"));
+        let edit = handles().map_or(std::ptr::null_mut(), |(_, edit, _)| edit);
+        let caption = super::command_preview(&text(edit)).unwrap_or_else(|| format!("{total} {}", i18n::choose("sonuç", "results")));
         SetWindowTextW(status, win::wide(caption).as_ptr());
     }
 }
@@ -618,8 +619,12 @@ unsafe extern "system" fn input_proc(hwnd: HWND, msg: u32, w: WPARAM, l: LPARAM,
         WM_SYSCHAR if (0x31..=0x39).contains(&w) => 0,
         WM_KEYDOWN if w == VK_RETURN as usize => {
             if let Some((h, _, list)) = handles() {
+                let command = handles().map(|(_, edit, _)| text(edit)).filter(|t| super::command_preview(t).is_some());
                 if list.is_null() {
                     super::ring::search_key(VK_RETURN as u32);
+                } else if let Some(command) = command {
+                    close();
+                    super::run_command(&command);
                 } else {
                     if SendMessageW(list, LB_GETCURSEL, 0, 0) < 0 && SendMessageW(list, LB_GETCOUNT, 0, 0) > 0 {
                         SendMessageW(list, LB_SETCURSEL, 0, 0);

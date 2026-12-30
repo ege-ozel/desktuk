@@ -2261,3 +2261,8 @@ Owner: always-in-front gets in the way.
 
 - [x] The anchor circle and the path to the ring centre count as inside for pointer movement.
 - [ ] Physical check: hover a circle in a screen corner.
+
+### D91 - typed commands in file search
+
+- [x] Move an item or open a circle from the search box; preview first, Enter runs; no new dependency.
+- [ ] Physical check: type and dictate (Win+H) each form.
