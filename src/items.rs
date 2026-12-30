@@ -345,6 +345,20 @@ fn current_ring_load(revision: u64) -> bool {
     RING_LOADS.lock().map(|q| q.revision == revision).unwrap_or(false)
 }
 
+/// Short enough to look immediate, long enough not to repaint for every fast file.
+const RING_POST_EVERY: std::time::Duration = std::time::Duration::from_millis(50);
+
+fn post_ring_batch(controller: usize, batch: RingBatch) {
+    let raw = Box::into_raw(Box::new(batch));
+    unsafe {
+        let posted =
+            windows_sys::Win32::UI::WindowsAndMessaging::PostMessageW(controller as HWND, crate::app::WM_APP_RING_LOADED, 0, raw as isize);
+        if posted == 0 {
+            drop(Box::from_raw(raw));
+        }
+    }
+}
+
 fn run_ring_loader() {
     unsafe {
         use windows_sys::Win32::System::Com::{CoInitializeEx, CoUninitialize, COINIT_APARTMENTTHREADED};
@@ -352,8 +366,11 @@ fn run_ring_loader() {
         loop {
             let job = RING_LOADS.lock().ok().and_then(|mut q| q.next());
             let Some(job) = job else { break };
-            let mut entries = Vec::with_capacity(job.paths.len());
-            for p in job.paths {
+            // Icons go out as they are ready, so one slow file does not hold back the rest.
+            let mut entries = Vec::new();
+            let mut sent = std::time::Instant::now();
+            let last = job.paths.len().saturating_sub(1);
+            for (index, p) in job.paths.into_iter().enumerate() {
                 if !current_ring_load(job.revision) {
                     break;
                 }
@@ -361,17 +378,9 @@ fn run_ring_loader() {
                 let large = hr >= 0 && !(job.px > 48 && lacks_large_icon(meta.sys_index));
                 let icon = if large { sized_icon(&p, job.px) } else { LoadedIcon(0) };
                 entries.push((p, meta, icon));
-            }
-            if current_ring_load(job.revision) {
-                let raw = Box::into_raw(Box::new(RingBatch { request: job.request, px: job.px, entries }));
-                if windows_sys::Win32::UI::WindowsAndMessaging::PostMessageW(
-                    job.controller as HWND,
-                    crate::app::WM_APP_RING_LOADED,
-                    0,
-                    raw as isize,
-                ) == 0
-                {
-                    drop(Box::from_raw(raw));
+                if (index == last || sent.elapsed() >= RING_POST_EVERY) && current_ring_load(job.revision) {
+                    post_ring_batch(job.controller, RingBatch { request: job.request, px: job.px, entries: std::mem::take(&mut entries) });
+                    sent = std::time::Instant::now();
                 }
             }
         }

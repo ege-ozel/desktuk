@@ -2251,3 +2251,13 @@ Owner: always-in-front gets in the way.
 - [x] A small image in an empty jumbo cell falls back to the 48 px icon.
 - [x] Disc and ring bodies take a faint tint of the circle colour.
 - [x] Native menus are dark (uxtheme ordinals 135/136) with colour dots; no owner drawing.
+
+### D89 - ring icons appear as they load
+
+- [x] The loader posts partial batches; unloaded slots stay empty instead of showing the white document.
+- [ ] Physical check: open a full circle and watch the icons arrive.
+
+### D90 - no flicker on a circle the ring cannot reach
+
+- [x] The anchor circle and the path to the ring centre count as inside for pointer movement.
+- [ ] Physical check: hover a circle in a screen corner.

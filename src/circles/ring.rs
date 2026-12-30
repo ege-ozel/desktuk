@@ -161,8 +161,9 @@ unsafe extern "system" fn mouse_hook(code: i32, message: WPARAM, data: LPARAM) -
         }
         if matches!(kind, WM_MOUSEMOVE | WM_LBUTTONDOWN | WM_RBUTTONDOWN | WM_MBUTTONDOWN) {
             let point = unsafe { (*(data as *const MSLLHOOKSTRUCT)).pt };
-            let outside = with(|ring| hit_screen(ring, point) == RingHit::Outside).unwrap_or(false);
             let pointer_only = kind == WM_MOUSEMOVE;
+            let outside = with(|ring| if pointer_only { pointer_left(ring, point) } else { hit_screen(ring, point) == RingHit::Outside })
+                .unwrap_or(false);
             if outside && !pointer_only {
                 super::launcher::dismiss_outside(point);
             }
@@ -893,7 +894,10 @@ fn render(r: &mut Ring) {
             match (&s.r, s.item.as_mut()) {
                 (SlotRef::Item(_), Some(it)) => {
                     labels.push(it.name.clone());
-                    looks.push(SlotLook::Item { icon: it.icon(m.icon), dim: it.missing });
+                    // Until the loader answers, leave the space empty: the image list
+                    // would give a blank white document.
+                    let icon = if s.loaded { it.icon(m.icon) } else { it.cached_icon() };
+                    looks.push(SlotLook::Item { icon, dim: it.missing });
                 }
                 (SlotRef::Group(gi), _) => {
                     let ci = match r.target {
@@ -1024,6 +1028,26 @@ fn hit_screen(r: &Ring, p: POINT) -> RingHit {
     hit(r, p.x - tl.x, p.y - tl.y)
 }
 
+/// Whether `p` is within `radius` of the line from `from` to `to`.
+fn in_bridge(p: POINT, from: POINT, to: POINT, radius: i32) -> bool {
+    let (dx, dy) = ((to.x - from.x) as f32, (to.y - from.y) as f32);
+    let (px, py) = ((p.x - from.x) as f32, (p.y - from.y) as f32);
+    let along = ((px * dx + py * dy) / (dx * dx + dy * dy).max(1.0)).clamp(0.0, 1.0);
+    (px - along * dx).hypot(py - along * dy) <= radius as f32
+}
+
+/// Whether a pointer at `p` has left. A ring shifted to stay on screen may not reach its
+/// own circle, so the circle and the way from it to the centre still count as inside.
+fn pointer_left(r: &Ring, p: POINT) -> bool {
+    if hit_screen(r, p) != RingHit::Outside {
+        return false;
+    }
+    let circle = win::window_rect(r.anchor);
+    let radius = (circle.right - circle.left) / 2;
+    let from = POINT { x: circle.left + radius, y: circle.top + radius };
+    !in_bridge(p, from, r.center, radius)
+}
+
 fn cursor_pos() -> POINT {
     let mut p = POINT { x: 0, y: 0 };
     unsafe { GetCursorPos(&mut p) };
@@ -1035,7 +1059,7 @@ fn close_if_outside() {
     if circle_win::pressed_window().is_some() {
         return;
     }
-    let outside = with(|r| hit_screen(r, cursor_pos()) == RingHit::Outside).unwrap_or(false);
+    let outside = with(|r| pointer_left(r, cursor_pos())).unwrap_or(false);
     if outside {
         begin_close();
     }
@@ -1065,7 +1089,13 @@ fn on_mouse_move(wparam: WPARAM, lparam: LPARAM) {
     }
     let (x, y) = (win::x_lparam(lparam), win::y_lparam(lparam));
     if with(|r| hit(r, x, y) == RingHit::Outside).unwrap_or(false) {
-        begin_close();
+        let left = with(|r| {
+            let tl = top_left(r);
+            pointer_left(r, POINT { x: tl.x + x, y: tl.y + y })
+        });
+        if left.unwrap_or(false) {
+            begin_close();
+        }
         return;
     }
     with(|r| {
@@ -1610,7 +1640,9 @@ unsafe extern "system" fn ring_proc(hwnd: HWND, msg: u32, wparam: WPARAM, lparam
         WM_MOUSELEAVE => {
             let close = with(|r| {
                 r.tracking = false;
-                !r.menu_open && r.press.is_none() && !circle_win::is_pressed(r.anchor)
+                // On the way to the circle the mouse hook keeps watching instead.
+                let on_the_way = hit_screen(r, cursor_pos()) == RingHit::Outside && !pointer_left(r, cursor_pos());
+                !on_the_way && !r.menu_open && r.press.is_none() && !circle_win::is_pressed(r.anchor)
             })
             .unwrap_or(false);
             if close {
@@ -1752,5 +1784,18 @@ mod tests {
         EXPORTING.set(true);
         assert!(item_drag_pending());
         EXPORTING.set(false);
+    }
+}
+
+#[cfg(test)]
+mod bridge_tests {
+    use super::{in_bridge, POINT};
+
+    #[test]
+    fn a_shifted_ring_stays_open_over_its_circle_and_on_the_way() {
+        let (circle, centre) = (POINT { x: 1100, y: 80 }, POINT { x: 700, y: 540 });
+        assert!(in_bridge(circle, circle, centre, 47));
+        assert!(in_bridge(POINT { x: 900, y: 310 }, circle, centre, 47));
+        assert!(!in_bridge(POINT { x: 1180, y: 20 }, circle, centre, 47));
     }
 }
