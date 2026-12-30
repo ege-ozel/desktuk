@@ -2271,3 +2271,7 @@ Owner: always-in-front gets in the way.
 
 - [x] Hover no longer toggles circles; the closed icon has a longer slash.
 - [ ] Physical check: click twice without leaving the button.
+
+## D93 - Anti-aliased window corners (2026-12-30)
+- [x] Settings, search, catalog popup and rename box use DWM rounding and rim colour on Windows 11; older Windows keeps the region and painted frame.
+- [ ] Physical check of the settings and rename windows.

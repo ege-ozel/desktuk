@@ -329,9 +329,12 @@ fn create(target: Option<SearchTarget>, at: POINT, initial: &str, dpi: u32, orig
             crate::dlog!("search popup creation failed: {}", GetLastError());
             return;
         }
-        let region = CreateRoundRectRgn(0, 0, w + 1, h + 1, sc(12), sc(12));
-        if !region.is_null() && SetWindowRgn(hwnd, region, 0) == 0 {
-            DeleteObject(region);
+        let rounded = theme::round_window(hwnd, theme::MINT);
+        if !rounded {
+            let region = CreateRoundRectRgn(0, 0, w + 1, h + 1, sc(12), sc(12));
+            if !region.is_null() && SetWindowRgn(hwnd, region, 0) == 0 {
+                DeleteObject(region);
+            }
         }
         let child = |class: &str, label: &str, style: u32, id: usize, x, y, w, h| {
             CreateWindowExW(
@@ -400,7 +403,7 @@ fn create(target: Option<SearchTarget>, at: POINT, initial: &str, dpi: u32, orig
             SendMessageW(status, WM_SETFONT, font as usize, 1);
         }
         let brush = CreateSolidBrush(theme::BG);
-        let corners = FrameCorners::new(w, h, dpi);
+        let corners = if rounded { None } else { FrameCorners::new(w, h, dpi) };
         ACTIVE.with(|s| {
             *s.borrow_mut() = Some(State { hwnd, edit, list, status, font, brush, corners, target, base, source, matches: Vec::new() })
         });

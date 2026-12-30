@@ -8,7 +8,6 @@ use crate::{app::app, circles, dock_layout, i18n, theme, win};
 use std::cell::{Cell, RefCell};
 use std::path::PathBuf;
 use windows_sys::Win32::Foundation::{HWND, LPARAM, LRESULT, RECT, WPARAM};
-use windows_sys::Win32::Graphics::Dwm::{DwmSetWindowAttribute, DWMWA_BORDER_COLOR, DWMWA_WINDOW_CORNER_PREFERENCE};
 use windows_sys::Win32::Graphics::Gdi::*;
 use windows_sys::Win32::System::LibraryLoader::GetModuleHandleW;
 use windows_sys::Win32::UI::Controls::{DRAWITEMSTRUCT, EM_SETSEL, ODS_SELECTED, WM_MOUSELEAVE};
@@ -307,9 +306,7 @@ pub fn toggle(dock: HWND, edge: dock_layout::Edge, work: RECT) {
                 return;
             }
             POPUP.set(popup);
-            let corner = 2i32;
-            DwmSetWindowAttribute(popup, DWMWA_WINDOW_CORNER_PREFERENCE as u32, (&corner as *const i32).cast(), 4);
-            DwmSetWindowAttribute(popup, DWMWA_BORDER_COLOR as u32, (&theme::MINT as *const u32).cast(), 4);
+            theme::round_window(popup, theme::MINT);
             crate::host::exclude_from_peek(popup);
         }
     }
@@ -330,9 +327,11 @@ pub fn toggle(dock: HWND, edge: dock_layout::Edge, work: RECT) {
     unsafe {
         SetParent(widget, popup);
         SetWindowPos(popup, HWND_TOPMOST, r.0, r.1, r.2 - r.0, r.3 - r.1, SWP_NOACTIVATE);
-        let region = CreateRoundRectRgn(0, 0, r.2 - r.0 + 1, r.3 - r.1 + 1, sc(12), sc(12));
-        if !region.is_null() && SetWindowRgn(popup, region, 0) == 0 {
-            DeleteObject(region);
+        if !theme::dwm_rounds() {
+            let region = CreateRoundRectRgn(0, 0, r.2 - r.0 + 1, r.3 - r.1 + 1, sc(12), sc(12));
+            if !region.is_null() && SetWindowRgn(popup, region, 0) == 0 {
+                DeleteObject(region);
+            }
         }
         SetWindowPos(widget, std::ptr::null_mut(), 1, 1, r.2 - r.0 - 2, r.3 - r.1 - 2, SWP_NOZORDER | SWP_NOACTIVATE | SWP_SHOWWINDOW);
         layout(dpi);
@@ -492,8 +491,10 @@ unsafe extern "system" fn popup_proc(hwnd: HWND, msg: u32, w: WPARAM, l: LPARAM)
             GetClientRect(hwnd, &mut rect);
             SetDCBrushColor(dc, theme::BG);
             FillRect(dc, &rect, GetStockObject(DC_BRUSH));
-            SetDCBrushColor(dc, theme::MINT);
-            FrameRect(dc, &rect, GetStockObject(DC_BRUSH));
+            if !theme::dwm_rounds() {
+                SetDCBrushColor(dc, theme::MINT);
+                FrameRect(dc, &rect, GetStockObject(DC_BRUSH));
+            }
             EndPaint(hwnd, &ps);
             0
         }

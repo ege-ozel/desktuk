@@ -192,6 +192,9 @@ fn clamp_to_work_area(at: POINT, width: i32, height: i32) -> (i32, i32) {
 }
 
 fn shape(hwnd: HWND, dpi: u32, width: i32, height: i32) {
+    if crate::theme::round_window(hwnd, crate::theme::BORDER) {
+        return;
+    }
     let radius = scale(16, dpi);
     let region = unsafe { CreateRoundRectRgn(0, 0, width + 1, height + 1, radius, radius) };
     if !region.is_null() && unsafe { SetWindowRgn(hwnd, region, 1) } == 0 {
@@ -634,13 +637,16 @@ unsafe extern "system" fn panel_proc(hwnd: HWND, message: u32, wparam: WPARAM, l
             FillRect(dc, &client, background);
             DeleteObject(background);
             let dpi = GetDpiForWindow(hwnd).max(96);
-            rounded(
-                dc,
-                win::rect(scale(1, dpi), scale(1, dpi), client.right - scale(1, dpi), client.bottom - scale(1, dpi)),
-                dpi,
-                crate::theme::BG,
-                crate::theme::BORDER,
-            );
+            // DWM draws the rim itself when it rounds the window.
+            if !crate::theme::dwm_rounds() {
+                rounded(
+                    dc,
+                    win::rect(scale(1, dpi), scale(1, dpi), client.right - scale(1, dpi), client.bottom - scale(1, dpi)),
+                    dpi,
+                    crate::theme::BG,
+                    crate::theme::BORDER,
+                );
+            }
             if PAGE.get() == GUIDE {
                 paint_guide(dc, dpi);
             } else {

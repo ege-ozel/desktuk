@@ -66,7 +66,7 @@ pub fn begin(target: RenameTarget, anchor: RECT, initial: &str) {
             WS_EX_TOOLWINDOW | WS_EX_TOPMOST,
             win::wide(CLASS).as_ptr(),
             win::wide("Rename").as_ptr(),
-            WS_POPUP | WS_BORDER,
+            WS_POPUP,
             cx - w / 2,
             cy - h / 2,
             w,
@@ -78,6 +78,18 @@ pub fn begin(target: RenameTarget, anchor: RECT, initial: &str) {
         );
         if popup.is_null() {
             return;
+        }
+        if !crate::theme::round_window(popup, crate::theme::ACCENT) {
+            SetWindowLongW(popup, GWL_STYLE, (WS_POPUP | WS_BORDER) as i32);
+            SetWindowPos(
+                popup,
+                std::ptr::null_mut(),
+                0,
+                0,
+                0,
+                0,
+                SWP_NOMOVE | SWP_NOSIZE | SWP_NOZORDER | SWP_NOACTIVATE | SWP_FRAMECHANGED,
+            );
         }
         let mut cr = win::rect(0, 0, 0, 0);
         GetClientRect(popup, &mut cr);

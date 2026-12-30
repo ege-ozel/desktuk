@@ -1,5 +1,8 @@
 //! Shared DeskTuk identity, rendered with the platform's native text and controls.
 use crate::win;
+use std::sync::atomic::{AtomicBool, Ordering};
+use windows_sys::Win32::Foundation::HWND;
+use windows_sys::Win32::Graphics::Dwm::{DwmSetWindowAttribute, DWMWA_BORDER_COLOR, DWMWA_WINDOW_CORNER_PREFERENCE};
 use windows_sys::Win32::Graphics::Gdi::{CreateFontIndirectW, FW_NORMAL, FW_SEMIBOLD, HFONT, LOGFONTW};
 use windows_sys::Win32::UI::HiDpi::SystemParametersInfoForDpi;
 use windows_sys::Win32::UI::WindowsAndMessaging::SPI_GETICONTITLELOGFONT;
@@ -47,6 +50,26 @@ pub fn dark_menus() {
             flush();
         }
     }
+}
+
+static DWM_ROUNDS: AtomicBool = AtomicBool::new(false);
+
+/// Asks Windows 11 for anti-aliased rounded corners and a `border` coloured rim.
+/// False on older Windows, where the caller keeps its own shape and frame. A window
+/// region would switch the DWM rounding off, so set one only on `false`.
+pub fn round_window(hwnd: HWND, border: u32) -> bool {
+    let corner: i32 = 2; // DWMWCP_ROUND
+    let rounded = unsafe { DwmSetWindowAttribute(hwnd, DWMWA_WINDOW_CORNER_PREFERENCE as u32, (&corner as *const i32).cast(), 4) } >= 0;
+    if rounded {
+        unsafe { DwmSetWindowAttribute(hwnd, DWMWA_BORDER_COLOR as u32, (&border as *const u32).cast(), 4) };
+        DWM_ROUNDS.store(true, Ordering::Relaxed);
+    }
+    rounded
+}
+
+/// Whether `round_window` has succeeded in this process.
+pub fn dwm_rounds() -> bool {
+    DWM_ROUNDS.load(Ordering::Relaxed)
 }
 
 /// Retain the user's Windows text size; use a consistent installed UI family.
